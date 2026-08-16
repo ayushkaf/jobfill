@@ -1,0 +1,30 @@
+node_modules/
+.next/
+out/
+dist/
+build/
+
+# env — never commit real secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# local database + uploads
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+storage/
+!storage/.gitkeep
+
+# misc
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+.vscode/
+.idea/
+coverage/
+*.tsbuildinfo
+next-env.d.ts

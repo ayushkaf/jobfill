@@ -1,0 +1,28 @@
+{
+  "name": "jobfill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "JobFill — career-profile manager (web) + SEEK auto-fill assistant (Chrome MV3 extension). Never auto-submits.",
+  "workspaces": [
+    "web",
+    "extension"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace web",
+    "build": "npm run build --workspace web",
+    "start": "npm run start --workspace web",
+    "lint": "npm run lint --workspace web",
+    "typecheck": "npm run typecheck --workspace web",
+    "db:push": "npm run db:push --workspace web",
+    "db:migrate": "npm run db:migrate --workspace web",
+    "db:studio": "npm run db:studio --workspace web"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "allowScripts": {
+    "prisma@6.19.3": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true
+  }
+}

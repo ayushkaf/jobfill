@@ -1,0 +1,9 @@
+{
+  "name": "jobfill-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "JobFill Chrome extension (Manifest V3) — built in Phase 4.",
+  "scripts": {
+    "build": "echo \"extension build lands in Phase 4\" && exit 0"
+  }
+}
