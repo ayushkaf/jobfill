@@ -23,6 +23,21 @@ model User {
   passwordHash    String
   emailVerifiedAt DateTime?
 
+  /// "user" | "admin". Admins are OPERATORS, not readers: the console shows
+  /// counts and aggregates, and any path to a user's actual content goes
+  /// through the audit-logged support view.
+  role String @default("user")
+
+  /// Set when an admin disables the account. Checked on every extension token
+  /// lookup and every session resolution, so access stops immediately rather
+  /// than at the next token or cookie expiry.
+  disabledAt DateTime?
+
+  /// Bumped to revoke every outstanding session for this user. The session is a
+  /// stateless JWT, so this epoch is embedded in the claims and compared on
+  /// read — force-logout without paying for a session table.
+  sessionEpoch Int @default(1)
+
   // Anthropic key for AI drafting (Phase 5). Encrypted at rest with ENCRYPTION_KEY.
   anthropicKeyEnc String?
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/db';
 import { fail, ok, readJson, serverError } from '@/lib/http';
 import { hashPassword } from '@/lib/auth/password';
@@ -32,7 +33,24 @@ export async function POST(req: Request) {
     // owner by email and let them log in.
     if (existing?.emailVerifiedAt) {
       await sendAccountExistsEmail(email);
-      await startPending({ userId: existing.id, email, purpose: 'signup' });
+
+      // The pending cookie here is a DECOY, bound to an id that does not exist.
+      //
+      // It must be issued, or the presence of a Set-Cookie header would itself
+      // reveal which addresses have verified accounts — the enumeration leak
+      // this branch exists to prevent. But it must not be bound to the real
+      // user: anyone who knows an email could otherwise POST /register with
+      // any password, receive a pending cookie for that account, and drive
+      // /resend to mail OTPs to the victim on demand. No credential was
+      // checked, so this branch must grant nothing.
+      //
+      // A non-existent subject fails closed everywhere downstream: /verify and
+      // /resend both look the user up by id and 401 when it is missing.
+      await startPending({
+        userId: `decoy-${randomUUID()}`,
+        email,
+        purpose: 'signup',
+      });
       return generic;
     }
 
