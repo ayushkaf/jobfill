@@ -43,9 +43,18 @@ export const DECIDE_PROMPT_VERSION = createHash('sha256')
   .digest('hex')
   .slice(0, 12);
 
-/** Sonnet 5 list pricing, in micro-dollars per token. */
+/**
+ * Sonnet 5 list pricing, in micro-dollars per token.
+ *
+ * Cache reads bill at ~0.1x input and cache writes at ~1.25x, which is the
+ * whole reason the big prompt sits behind a breakpoint: at one call per page,
+ * a cached prefix is the difference between roughly $0.03 and $0.003 per
+ * application.
+ */
 const COST_PER_INPUT_TOKEN_MICROS = 3;
 const COST_PER_OUTPUT_TOKEN_MICROS = 15;
+const COST_PER_CACHE_READ_TOKEN_MICROS = 0.3;
+const COST_PER_CACHE_WRITE_TOKEN_MICROS = 3.75;
 
 /** Adaptive thinking is on by default on Sonnet 5 and shares this budget. */
 const DECIDE_MAX_TOKENS = 8000;
@@ -58,6 +67,13 @@ export type DecideStats = {
   decideCalls: number;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * Anthropic prompt-cache counters. These are the numbers that prove the
+   * ~10k-token system prompt is actually billing at cache-read rates rather
+   * than being re-charged in full on every page.
+   */
+  cacheReadInputTokens: number;
+  cacheCreationInputTokens: number;
   estimatedCostMicros: number;
   parseRetried: boolean;
   degraded: number;
@@ -229,6 +245,8 @@ export async function decide(params: {
     decideCalls: 0,
     inputTokens: 0,
     outputTokens: 0,
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
     estimatedCostMicros: 0,
     parseRetried: false,
     degraded: 0,
@@ -295,6 +313,8 @@ export async function decide(params: {
     stats.decideCalls += 1;
     stats.inputTokens += message.usage.input_tokens;
     stats.outputTokens += message.usage.output_tokens;
+    stats.cacheReadInputTokens += message.usage.cache_read_input_tokens ?? 0;
+    stats.cacheCreationInputTokens += message.usage.cache_creation_input_tokens ?? 0;
 
     if (message.stop_reason === 'refusal') {
       return {
@@ -326,9 +346,14 @@ export async function decide(params: {
     stats.parseRetried = true;
   }
 
-  stats.estimatedCostMicros =
+  // usage.input_tokens is the UNCACHED remainder only, so the three input
+  // figures are added, not double-counted.
+  stats.estimatedCostMicros = Math.round(
     stats.inputTokens * COST_PER_INPUT_TOKEN_MICROS +
-    stats.outputTokens * COST_PER_OUTPUT_TOKEN_MICROS;
+      stats.outputTokens * COST_PER_OUTPUT_TOKEN_MICROS +
+      stats.cacheReadInputTokens * COST_PER_CACHE_READ_TOKEN_MICROS +
+      stats.cacheCreationInputTokens * COST_PER_CACHE_WRITE_TOKEN_MICROS,
+  );
 
   // Even a total parse failure returns every id — reconcile() fills the gaps
   // with low/null, so the extension never needs a partial-response branch.

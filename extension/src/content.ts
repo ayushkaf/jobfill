@@ -108,6 +108,8 @@ async function fill(): Promise<void> {
     decideCalls: usage?.decideCalls ?? 0,
     inputTokens: usage?.inputTokens ?? 0,
     outputTokens: usage?.outputTokens ?? 0,
+    cacheReadTokens: usage?.cacheReadInputTokens ?? 0,
+    cacheCreationTokens: usage?.cacheCreationInputTokens ?? 0,
     estimatedCostMicros: usage?.estimatedCostMicros ?? 0,
   });
 }

@@ -62,6 +62,8 @@ export interface DecideResponse {
     decideCalls: number;
     inputTokens: number;
     outputTokens: number;
+    cacheReadInputTokens: number;
+    cacheCreationInputTokens: number;
     estimatedCostMicros: number;
   };
 }
@@ -133,6 +135,8 @@ export type BgRequest =
       decideCalls: number;
       inputTokens: number;
       outputTokens: number;
+      cacheReadTokens: number;
+      cacheCreationTokens: number;
       estimatedCostMicros: number;
     };
 

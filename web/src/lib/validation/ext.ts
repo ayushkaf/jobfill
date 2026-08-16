@@ -60,6 +60,8 @@ export const applicationLogSchema = z.object({
   decideCalls: z.number().int().min(0).max(100).default(0),
   inputTokens: z.number().int().min(0).max(10_000_000).default(0),
   outputTokens: z.number().int().min(0).max(10_000_000).default(0),
+  cacheReadTokens: z.number().int().min(0).max(10_000_000).default(0),
+  cacheCreationTokens: z.number().int().min(0).max(10_000_000).default(0),
   estimatedCostMicros: z.number().int().min(0).max(1_000_000_000).default(0),
 });
 

@@ -53,6 +53,8 @@ export async function POST(req: Request) {
       decideCalls: parsed.data.decideCalls,
       inputTokens: parsed.data.inputTokens,
       outputTokens: parsed.data.outputTokens,
+      cacheReadTokens: parsed.data.cacheReadTokens,
+      cacheCreationTokens: parsed.data.cacheCreationTokens,
       estimatedCostMicros: parsed.data.estimatedCostMicros,
     },
     select: { id: true, createdAt: true },

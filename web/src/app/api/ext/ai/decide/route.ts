@@ -104,6 +104,8 @@ export async function POST(req: Request) {
       decideCalls: result.stats.decideCalls,
       inputTokens: result.stats.inputTokens,
       outputTokens: result.stats.outputTokens,
+      cacheReadInputTokens: result.stats.cacheReadInputTokens,
+      cacheCreationInputTokens: result.stats.cacheCreationInputTokens,
       estimatedCostMicros: result.stats.estimatedCostMicros,
     },
   });
