@@ -15,9 +15,11 @@ build/
 *.db-journal
 *.sqlite
 *.sqlite3
-# keep the upload dir tracked but never its contents
-storage/*
-!storage/.gitkeep
+# Keep the upload dir tracked but never a byte of its contents.
+# `**/` matters: a pattern containing a slash is anchored to this file's
+# directory, so a bare `storage/*` would miss web/storage/.
+**/storage/*
+!**/storage/.gitkeep
 
 # misc
 .DS_Store
