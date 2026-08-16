@@ -3,6 +3,7 @@ import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import { prisma } from '@/lib/db';
 import { decryptSecret } from '@/lib/crypto';
+import { env } from '@/lib/env';
 
 /**
  * The Anthropic key belongs to the user and lives encrypted in their row. It is
@@ -10,8 +11,9 @@ import { decryptSecret } from '@/lib/crypto';
  * given to the extension, and never logged.
  */
 
-/** Drafting is short and cheap; Haiku is the right tool. */
-export const DRAFT_MODEL = 'claude-haiku-4-5';
+/** Model IDs come from env only — see AI_DRAFT_MODEL / AI_DECIDE_MODEL. */
+export const draftModel = () => env().AI_DRAFT_MODEL;
+export const decideModel = () => env().AI_DECIDE_MODEL;
 
 /** Generous ceiling for a few sentences — non-streaming, so well under timeout. */
 const DRAFT_MAX_TOKENS = 1024;
@@ -49,7 +51,7 @@ export async function completeText(params: {
 }): Promise<DraftResult> {
   try {
     const message = await params.client.messages.create({
-      model: DRAFT_MODEL,
+      model: draftModel(),
       max_tokens: DRAFT_MAX_TOKENS,
       system: params.system,
       messages: [{ role: 'user', content: params.prompt }],

@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db';
-import { ok, readJson, serverError } from '@/lib/http';
+import { fail, ok, readJson, serverError } from '@/lib/http';
 import { hashPassword } from '@/lib/auth/password';
 import { checkSendRate, issueOtp } from '@/lib/auth/otp';
 import { startPending } from '@/lib/auth/session';
@@ -52,10 +52,18 @@ export async function POST(req: Request) {
         });
 
     const gate = await checkSendRate(user.id);
-    if (gate.allowed) {
-      const code = await issueOtp(user.id, 'signup');
-      await sendOtpEmail(email, code, 'signup');
+    if (!gate.allowed) {
+      // Registering twice inside the throttle window would otherwise hand out a
+      // pending cookie with no code behind it, stranding the user on /verify
+      // with a code that was never sent. Say so instead.
+      return fail(
+        429,
+        `A code was already sent. Check your email, or try again in ${gate.retryAfterSeconds} seconds.`,
+      );
     }
+
+    const code = await issueOtp(user.id, 'signup');
+    await sendOtpEmail(email, code, 'signup');
 
     await startPending({ userId: user.id, email, purpose: 'signup' });
     return generic;

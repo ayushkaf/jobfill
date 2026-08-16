@@ -28,6 +28,11 @@ const envSchema = z.object({
 
   STORAGE_DIR: z.string().min(1).default('./storage'),
 
+  // Model IDs live here and nowhere else. Swapping a model is a config change,
+  // not a code change — and it means an ID can never drift between call sites.
+  AI_DECIDE_MODEL: z.string().min(1).default('claude-sonnet-5'),
+  AI_DRAFT_MODEL: z.string().min(1).default('claude-haiku-4-5'),
+
   MAIL_DRIVER: z.enum(['console', 'smtp']).default('console'),
   MAIL_FROM: z.string().min(1).default('JobFill <no-reply@localhost>'),
 
