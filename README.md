@@ -131,8 +131,8 @@ textareas, and an input labelled only by a preceding div.
 
 Three layers, in order, stopping at the first that produces an answer:
 
-1. **Saved answers** — exact  matches, in the extension. Instant, free, always trusted.
-2. **The decision engine** — everything left goes to  in ONE call per page.
+1. **Saved answers** — exact `AnswerRule` matches, in the extension. Instant, free, always trusted.
+2. **The decision engine** — everything left goes to `POST /api/ext/ai/decide` in ONE call per page.
 3. **You** — anything the engine returns at low confidence.
 
 Confidence drives the colour: **green** = an answer you confirmed, **blue** = the engine inferred
