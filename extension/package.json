@@ -2,8 +2,18 @@
   "name": "jobfill-extension",
   "version": "0.1.0",
   "private": true,
-  "description": "JobFill Chrome extension (Manifest V3) — built in Phase 4.",
+  "type": "module",
+  "description": "JobFill Chrome extension (Manifest V3) — fills SEEK screening questions. Never submits.",
   "scripts": {
-    "build": "echo \"extension build lands in Phase 4\" && exit 0"
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node build.mjs && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.25.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.7.2"
   }
 }

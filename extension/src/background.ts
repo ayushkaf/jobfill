@@ -1,0 +1,114 @@
+import type { ActiveProfileResponse, BgRequest, BgResponse, Settings } from './shared/types';
+
+/**
+ * Service worker: the only place that talks to the JobFill server.
+ *
+ * Keeping fetches here rather than in the content script means the API token
+ * never enters a job site's page context, and requests carry the extension's
+ * own origin — which is exactly what the server's CORS policy allows.
+ */
+
+const DEFAULTS: Settings = { baseUrl: '', token: '', aiDrafting: true };
+
+async function getSettings(): Promise<Settings> {
+  const stored = await chrome.storage.local.get(DEFAULTS);
+  return { ...DEFAULTS, ...stored } as Settings;
+}
+
+function normaliseBase(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '');
+}
+
+async function callApi<T>(
+  path: string,
+  init: RequestInit,
+  override?: { baseUrl: string; token: string },
+): Promise<BgResponse<T>> {
+  const settings = override ?? (await getSettings());
+  const base = normaliseBase(settings.baseUrl);
+
+  if (!base || !settings.token) {
+    return { ok: false, error: 'JobFill is not paired yet. Open the extension options.' };
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      ...init,
+      headers: {
+        ...(init.headers ?? {}),
+        Authorization: `Bearer ${settings.token}`,
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+    });
+  } catch {
+    return { ok: false, error: `Could not reach ${base}. Is JobFill running?` };
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await res.json();
+  } catch {
+    /* handled below */
+  }
+
+  const obj = (payload ?? {}) as Record<string, unknown>;
+
+  if (!res.ok) {
+    const error =
+      typeof obj.error === 'string'
+        ? obj.error
+        : res.status === 401
+          ? 'Token rejected. Generate a new one in JobFill settings.'
+          : `Request failed (${res.status}).`;
+    return { ok: false, error };
+  }
+
+  return { ok: true, data: obj as T };
+}
+
+async function handle(message: BgRequest): Promise<BgResponse> {
+  switch (message.type) {
+    case 'getProfile':
+      return callApi<ActiveProfileResponse>('/profile/active', { method: 'GET' });
+
+    case 'testConnection':
+      return callApi<ActiveProfileResponse>(
+        '/profile/active',
+        { method: 'GET' },
+        { baseUrl: message.baseUrl, token: message.token },
+      );
+
+    case 'learn':
+      return callApi('/answers/learn', {
+        method: 'POST',
+        body: JSON.stringify({ question: message.question, answer: message.answer }),
+      });
+
+    case 'logApplication':
+      return callApi('/applications/log', {
+        method: 'POST',
+        body: JSON.stringify({
+          site: message.site,
+          jobTitle: message.jobTitle,
+          jobUrl: message.jobUrl,
+          filledCount: message.filledCount,
+          reviewCount: message.reviewCount,
+          usedRuleIds: message.usedRuleIds,
+        }),
+      });
+
+    default:
+      return { ok: false, error: 'Unknown request.' };
+  }
+}
+
+chrome.runtime.onMessage.addListener((message: BgRequest, _sender, sendResponse) => {
+  handle(message)
+    .then(sendResponse)
+    .catch((err: unknown) =>
+      sendResponse({ ok: false, error: err instanceof Error ? err.message : 'Unexpected error.' }),
+    );
+  // Keeps the message channel open for the async response.
+  return true;
+});

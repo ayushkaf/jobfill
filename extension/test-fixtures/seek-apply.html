@@ -1,0 +1,121 @@
+<!doctype html>
+<!--
+  Test fixture mirroring SEEK's apply-page structure, so the fill engine can be
+  exercised without touching a live application.
+
+  Deliberately reproduces the awkward parts of the real markup:
+    - choice questions as <fieldset> + <legend> with generated, colon-bearing ids
+    - a <select> whose label is a sibling <label for>
+    - a textarea labelled via aria-labelledby
+    - an input with no label at all, only text in a preceding div
+    - a standalone consent checkbox wrapped in its own <label>
+    - a resume step with a file input (never automated)
+    - a Submit button (never touched)
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>IT Support Officer - Apply - SEEK</title>
+  </head>
+  <body>
+    <main>
+      <h1 data-automation="job-detail-title">IT Support Officer</h1>
+
+      <form id="applyForm">
+        <section data-testid="screening-questions">
+          <h2>Employer questions</h2>
+
+          <!-- 1. radio group in a fieldset with a legend -->
+          <fieldset>
+            <legend>Are you willing to undergo a National Police Check?</legend>
+            <div>
+              <input type="radio" id="q:r0:opt0" name="q:r0" value="0" />
+              <label for="q:r0:opt0">Yes</label>
+            </div>
+            <div>
+              <input type="radio" id="q:r0:opt1" name="q:r0" value="1" />
+              <label for="q:r0:opt1">No</label>
+            </div>
+          </fieldset>
+
+          <!-- 2. radio group, answer must be picked verbatim -->
+          <fieldset>
+            <legend>Which of the following statements best describes your right to work in Australia?</legend>
+            <div>
+              <input type="radio" id="q:r1:opt0" name="q:r1" value="0" />
+              <label for="q:r1:opt0">I'm an Australian citizen</label>
+            </div>
+            <div>
+              <input type="radio" id="q:r1:opt1" name="q:r1" value="1" />
+              <label for="q:r1:opt1">I'm a permanent resident and/or NZ citizen</label>
+            </div>
+            <div>
+              <input type="radio" id="q:r1:opt2" name="q:r1" value="2" />
+              <label for="q:r1:opt2">I have a visa with work rights</label>
+            </div>
+          </fieldset>
+
+          <!-- 3. select with a sibling label -->
+          <div data-testid="question-3">
+            <label for="q:r2">How many years' experience do you have as an IT Support Officer?</label>
+            <select id="q:r2" name="q:r2">
+              <option value="">Select an option</option>
+              <option value="0">Less than 1 year</option>
+              <option value="1">1-2 years</option>
+              <option value="3">3-4 years</option>
+              <option value="5">5+ years</option>
+            </select>
+          </div>
+
+          <!-- 4. textarea labelled by aria-labelledby -->
+          <div data-testid="question-4">
+            <div id="q:r3:label">Why are you interested in this position?</div>
+            <textarea id="q:r3" aria-labelledby="q:r3:label" rows="4"></textarea>
+          </div>
+
+          <!-- 5. bare input, question only in the preceding div -->
+          <div data-testid="question-5">
+            <div>What is your expected annual salary?</div>
+            <div><input type="text" id="q:r4" name="q:r4" /></div>
+          </div>
+
+          <!-- 6. text input with a normal label -->
+          <div data-testid="question-6">
+            <label for="q:r5">How much notice are you required to give your current employer?</label>
+            <input type="text" id="q:r5" name="q:r5" />
+          </div>
+
+          <!-- 7. standalone consent checkbox wrapped in its label -->
+          <div data-testid="question-7">
+            <label>
+              <input type="checkbox" id="q:r6" name="q:r6" />
+              I confirm the information provided in this application is true and correct
+            </label>
+          </div>
+
+          <!-- 8. a question with no matching rule - must be left for the human -->
+          <fieldset>
+            <legend>Do you hold a current Cisco CCNA certification?</legend>
+            <div>
+              <input type="radio" id="q:r7:opt0" name="q:r7" value="0" />
+              <label for="q:r7:opt0">Yes</label>
+            </div>
+            <div>
+              <input type="radio" id="q:r7:opt1" name="q:r7" value="1" />
+              <label for="q:r7:opt1">No</label>
+            </div>
+          </fieldset>
+        </section>
+
+        <!-- resume step: file input is never automated -->
+        <section data-testid="resume-selection">
+          <h2>Resume</h2>
+          <label for="resumeFile">Upload a resume</label>
+          <input type="file" id="resumeFile" name="resume" accept=".pdf,.doc,.docx" />
+        </section>
+
+        <button type="submit" data-testid="review-submit-application">Submit application</button>
+      </form>
+    </main>
+  </body>
+</html>
