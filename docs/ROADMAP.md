@@ -23,12 +23,12 @@ criteria and demo it before starting the next.
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Scaffold, Prisma schema, email+password+OTP auth, sessions, password change | **done** |
-| 2 | Profiles & documents | next |
-| 3 | Answer rules + extension API | |
-| 4 | Chrome extension + SEEK fill engine | |
-| 5 | AI drafting + polish | |
-| 6 | Production readiness | |
-| 7 | AI decision engine ("the brain") | |
+| 2 | Profiles & documents | **done** |
+| 3 | Answer rules + extension API | **done** |
+| 4 | Chrome extension + SEEK fill engine | **done** |
+| 5 | AI drafting + polish | **done** |
+| 6 | Production readiness | deferred until after 7 |
+| 7 | AI decision engine ("the brain") | **next** |
 | 8 | Admin console | |
 | 9 | Universal site engine | |
 

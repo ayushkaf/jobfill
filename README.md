@@ -26,11 +26,11 @@ picker do the rest.
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Scaffold, Prisma schema, email+password+OTP auth, sessions, password change | **done** |
-| 2 | Profiles & document upload | not started |
-| 3 | Answer rules + `/api/ext/*` | not started |
-| 4 | Chrome extension + SEEK fill engine | not started |
-| 5 | AI drafting | not started |
-| 6 | Docker, SMTP, production hardening | not started |
+| 2 | Profiles & document upload | **done** |
+| 3 | Answer rules + `/api/ext/*` | **done** |
+| 4 | Chrome extension + SEEK fill engine | **done** |
+| 5 | AI drafting | **done** |
+| 6 | Docker, SMTP, production hardening | after phase 7 |
 
 ## Running it locally
 
@@ -111,5 +111,19 @@ web/
   src/lib/env.ts              Zod-validated environment contract
 extension/                    Phase 4
 ```
+
+## Running the extension
+
+```bash
+npm run build --workspace extension   # outputs extension/dist
+npm test  --workspace extension       # 27 engine tests, no browser needed
+```
+
+Load `extension/dist` as an unpacked extension in Chrome, then open its options page and
+paste the API base URL and token from JobFill → Settings → Extension pairing.
+
+The fill engine is exercised headlessly against `extension/test-fixtures/seek-apply.html`,
+which reproduces SEEK's awkward markup: colon-bearing generated ids, aria-labelledby
+textareas, and an input labelled only by a preceding div.
 
 Deployment (Docker, nginx, Let's Encrypt) is Phase 6.
