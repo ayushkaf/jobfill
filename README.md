@@ -31,6 +31,7 @@ picker do the rest.
 | 4 | Chrome extension + SEEK fill engine | **done** |
 | 5 | AI drafting | **done** |
 | 6 | Docker, SMTP, production hardening | after phase 7 |
+| 7 | AI decision engine (three-layer pipeline) | **done** |
 
 ## Running it locally
 
@@ -125,5 +126,24 @@ paste the API base URL and token from JobFill → Settings → Extension pairing
 The fill engine is exercised headlessly against `extension/test-fixtures/seek-apply.html`,
 which reproduces SEEK's awkward markup: colon-bearing generated ids, aria-labelledby
 textareas, and an input labelled only by a preceding div.
+
+## How answers get decided
+
+Three layers, in order, stopping at the first that produces an answer:
+
+1. **Saved answers** — exact  matches, in the extension. Instant, free, always trusted.
+2. **The decision engine** — everything left goes to  in ONE call per page.
+3. **You** — anything the engine returns at low confidence.
+
+Confidence drives the colour: **green** = an answer you confirmed, **blue** = the engine inferred
+this and you should read it, **orange** = this one is yours. A low-confidence decision is never
+written to the page at all.
+
+The model's reply is treated as *advisory*. A server-side reconciler re-derives every answer:
+choice answers are re-selected by identity from the server's own option list (a paraphrase is
+discarded, never approximated), free text is capped at medium confidence, and a
+credential/licence/visa question collapses to low/null unless the model quoted evidence that
+genuinely appears in the profile we sent. That last rule is the most important one in the product —
+it is stated four times in the system prompt and enforced a fifth time in code.
 
 Deployment (Docker, nginx, Let's Encrypt) is Phase 6.

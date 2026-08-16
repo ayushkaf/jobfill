@@ -28,8 +28,8 @@ criteria and demo it before starting the next.
 | 4 | Chrome extension + SEEK fill engine | **done** |
 | 5 | AI drafting + polish | **done** |
 | 6 | Production readiness | deferred until after 7 |
-| 7 | AI decision engine ("the brain") | **next** |
-| 8 | Admin console | |
+| 7 | AI decision engine ("the brain") | **done** |
+| 8 | Admin console | next |
 | 9 | Universal site engine | |
 
 ---
