@@ -15,11 +15,21 @@ export interface QuestionBlock {
 
 export type FillStatus = 'filled' | 'needs-you' | 'failed';
 
+/** Where an answer came from — drives the outline colour and the review copy. */
+export type AnswerSource = 'rule' | 'existing' | 'ai' | null;
+
 export interface FillOutcome {
   block: QuestionBlock;
   status: FillStatus;
   answer: string | null;
   ruleId: string | null;
+  source: AnswerSource;
+}
+
+export interface DraftResponse {
+  answer: string;
+  source: 'ai';
+  notice: string;
 }
 
 export interface ProfileRule {
@@ -65,6 +75,7 @@ export type BgRequest =
   | { type: 'getProfile' }
   | { type: 'testConnection'; baseUrl: string; token: string }
   | { type: 'learn'; question: string; answer: string }
+  | { type: 'draft'; question: string }
   | {
       type: 'logApplication';
       site: string;

@@ -1,8 +1,14 @@
 import { findQuestionBlocks, getJobContext, isApplyPage, SITE } from './seek-adapter';
-import { runFill, summarise } from './engine/run';
+import { draftOpenTextAnswers, runFill, summarise } from './engine/run';
 import { applyHighlights, clearHighlights, injectStyles } from './engine/highlight';
 import { renderPanel } from './panel';
-import type { ActiveProfileResponse, BgRequest, BgResponse, FillOutcome } from './shared/types';
+import type {
+  ActiveProfileResponse,
+  BgRequest,
+  BgResponse,
+  DraftResponse,
+  FillOutcome,
+} from './shared/types';
 
 /**
  * Content script: discovery + fill + panel on SEEK apply pages.
@@ -33,9 +39,22 @@ async function fill(): Promise<void> {
   clearHighlights(document);
 
   const blocks = findQuestionBlocks(document);
-  const outcomes = runFill(blocks, profile.rules);
-  lastOutcomes = outcomes;
+  let outcomes = runFill(blocks, profile.rules);
 
+  // Layer 2: only free-text boxes no saved answer covered, and only when the
+  // account actually has AI configured.
+  if (profile.capabilities.aiDrafting) {
+    outcomes = await draftOpenTextAnswers(outcomes, async (question) => {
+      const res = await send<DraftResponse>({ type: 'draft', question });
+      if (!res.ok) {
+        console.info('[JobFill] draft skipped:', res.error);
+        return null;
+      }
+      return res.data.answer;
+    });
+  }
+
+  lastOutcomes = outcomes;
   applyHighlights(outcomes);
 
   renderPanel(document, outcomes, profile, {

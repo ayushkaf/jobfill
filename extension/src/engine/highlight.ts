@@ -19,6 +19,13 @@ const STYLES = `
   outline-offset: 2px !important;
   border-radius: 4px;
 }
+/* AI-drafted prose is deliberately NOT green: green means "a rule you
+   confirmed answered this". Blue means "a machine wrote this, read it". */
+[${ATTR}="ai"] {
+  outline: 2px solid rgba(56,189,248,.95) !important;
+  outline-offset: 2px !important;
+  border-radius: 4px;
+}
 .jobfill-note {
   display: block;
   margin-top: 4px;
@@ -26,6 +33,7 @@ const STYLES = `
   color: rgb(249,115,22);
 }
 .jobfill-note[data-tone="filled"] { color: rgb(34,197,94); }
+.jobfill-note[data-tone="ai"] { color: rgb(56,189,248); }
 `;
 
 export function injectStyles(doc: Document): void {
@@ -41,9 +49,14 @@ export function clearHighlights(doc: Document): void {
   doc.querySelectorAll('.jobfill-note').forEach((el) => el.remove());
 }
 
+function stateOf(outcome: FillOutcome): 'filled' | 'needs-you' | 'ai' {
+  if (outcome.status !== 'filled') return 'needs-you';
+  return outcome.source === 'ai' ? 'ai' : 'filled';
+}
+
 export function applyHighlights(outcomes: FillOutcome[]): void {
   for (const outcome of outcomes) {
-    outcome.block.container.setAttribute(ATTR, outcome.status === 'filled' ? 'filled' : 'needs-you');
+    outcome.block.container.setAttribute(ATTR, stateOf(outcome));
   }
 }
 
@@ -52,7 +65,7 @@ export function annotate(outcome: FillOutcome, message: string): void {
   const doc = outcome.block.container.ownerDocument;
   const note = doc.createElement('span');
   note.className = 'jobfill-note';
-  note.dataset.tone = outcome.status === 'filled' ? 'filled' : 'needs-you';
+  note.dataset.tone = stateOf(outcome);
   note.textContent = message;
   outcome.block.container.appendChild(note);
 }

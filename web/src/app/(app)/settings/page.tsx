@@ -1,12 +1,18 @@
 import { requireUser } from '@/lib/auth/session';
 import { listTokens } from '@/lib/ext/tokens';
 import { env } from '@/lib/env';
+import { prisma } from '@/lib/db';
 import { ChangePasswordForm } from './change-password-form';
 import { TokensPanel } from './tokens-panel';
+import { AnthropicKeyForm } from './anthropic-key-form';
 
 export default async function SettingsPage() {
   const user = await requireUser();
   const tokens = await listTokens(user.id);
+
+  const hasAiKey = await prisma.user
+    .findUnique({ where: { id: user.id }, select: { anthropicKeyEnc: true } })
+    .then((u) => Boolean(u?.anthropicKeyEnc));
 
   return (
     <div className="space-y-8">
@@ -54,9 +60,7 @@ export default async function SettingsPage() {
 
       <section className="card">
         <h2 className="text-sm font-medium uppercase tracking-wide text-slate-400">AI drafting</h2>
-        <p className="mt-3 text-sm text-slate-400">
-          The optional Anthropic API key lands in Phase 5.
-        </p>
+        <AnthropicKeyForm configured={hasAiKey} />
       </section>
     </div>
   );

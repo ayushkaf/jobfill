@@ -1,4 +1,5 @@
 import { currentValue } from './engine/filler';
+
 import type { ActiveProfileResponse, FillOutcome } from './shared/types';
 
 /**
@@ -38,6 +39,7 @@ const PANEL_CSS = `
 #${PANEL_ID} .jf-stat b { display: block; font-size: 18px; color: #fff; }
 #${PANEL_ID} .jf-stat.jf-green b { color: #4ade80; }
 #${PANEL_ID} .jf-stat.jf-orange b { color: #fb923c; }
+#${PANEL_ID} .jf-stat.jf-blue b { color: #38bdf8; }
 #${PANEL_ID} .jf-stat small { color: #94a3b8; font-size: 11px; }
 #${PANEL_ID} .jf-banner {
   background: rgba(34,197,94,.1); border: 1px solid rgba(34,197,94,.4);
@@ -101,6 +103,8 @@ export function renderPanel(
 
   const filled = outcomes.filter((o) => o.status === 'filled');
   const needsYou = outcomes.filter((o) => o.status !== 'filled');
+  const aiDrafted = filled.filter((o) => o.source === 'ai');
+  const fromRules = filled.filter((o) => o.source !== 'ai');
 
   const panel = el(doc, 'div');
   panel.id = PANEL_ID;
@@ -118,10 +122,14 @@ export function renderPanel(
   const body = el(doc, 'div', 'jf-body');
 
   const stats = el(doc, 'div', 'jf-stats');
-  for (const [count, label, tone] of [
-    [filled.length, 'filled', 'jf-green'],
+  const tiles: ReadonlyArray<readonly [number, string, string]> = [
+    [fromRules.length, 'filled', 'jf-green'],
+    ...(aiDrafted.length > 0
+      ? ([[aiDrafted.length, 'AI draft', 'jf-blue']] as const)
+      : []),
     [needsYou.length, 'need you', 'jf-orange'],
-  ] as const) {
+  ];
+  for (const [count, label, tone] of tiles) {
     const stat = el(doc, 'div', `jf-stat ${tone}`);
     stat.append(el(doc, 'b', undefined, String(count)), el(doc, 'small', undefined, label));
     stats.append(stat);
@@ -193,10 +201,64 @@ export function renderPanel(
     }
   }
 
-  // --- what was filled ----------------------------------------------------
-  if (filled.length > 0) {
-    body.append(el(doc, 'h4', undefined, `Filled (${filled.length})`));
-    for (const outcome of filled) {
+  // --- AI drafts, listed separately and above the confirmed fills ---------
+  // Prose the machine wrote is the thing most worth re-reading, so it gets its
+  // own section rather than being mixed in with answers the user confirmed.
+  if (aiDrafted.length > 0) {
+    body.append(el(doc, 'h4', undefined, `AI drafted — read these (${aiDrafted.length})`));
+
+    for (const outcome of aiDrafted) {
+      const item = el(doc, 'div', 'jf-item');
+
+      const question = el(doc, 'div', 'jf-q', outcome.block.text);
+      question.addEventListener('click', () => callbacks.onFocusBlock(outcome));
+
+      const answer = el(doc, 'div', undefined, outcome.answer ?? '');
+      answer.style.color = '#7dd3fc';
+
+      const caption = el(doc, 'div', undefined, 'AI draft — review before you submit');
+      caption.style.cssText = 'color:#38bdf8;font-size:11px;margin-top:4px';
+
+      // Approving a draft turns it into a Layer-1 rule, so the same question
+      // fills instantly next time without another model call.
+      const row = el(doc, 'div', 'jf-save');
+      const approve = el(doc, 'button', undefined, 'Approve & save');
+      const feedback = el(doc, 'div');
+
+      approve.addEventListener('click', async () => {
+        const current = currentValue(outcome.block);
+        if (!current) {
+          feedback.className = 'jf-err';
+          feedback.textContent = 'The field is empty.';
+          return;
+        }
+
+        approve.disabled = true;
+        approve.textContent = 'Saving…';
+        const result = await callbacks.onSaveRule(outcome.block.text, current);
+
+        if (result.ok) {
+          feedback.className = 'jf-ok';
+          feedback.textContent = 'Saved — no AI needed for this next time.';
+          approve.textContent = 'Saved';
+        } else {
+          feedback.className = 'jf-err';
+          feedback.textContent = result.error ?? 'Could not save.';
+          approve.disabled = false;
+          approve.textContent = 'Approve & save';
+        }
+      });
+
+      row.append(approve);
+      item.append(question, answer, caption, row, feedback);
+      body.append(item);
+    }
+  }
+
+  // --- what was filled from confirmed rules -------------------------------
+  if (fromRules.length > 0) {
+    body.append(el(doc, 'h4', undefined, `Filled (${fromRules.length})`));
+    for (const outcome of fromRules) {
       const item = el(doc, 'div', 'jf-item');
       const question = el(doc, 'div', 'jf-q', outcome.block.text);
       question.addEventListener('click', () => callbacks.onFocusBlock(outcome));

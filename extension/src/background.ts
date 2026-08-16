@@ -85,6 +85,18 @@ async function handle(message: BgRequest): Promise<BgResponse> {
         body: JSON.stringify({ question: message.question, answer: message.answer }),
       });
 
+    case 'draft': {
+      // Respect the user's own toggle before spending their Anthropic credit.
+      const settings = await getSettings();
+      if (!settings.aiDrafting) {
+        return { ok: false, error: 'AI drafting is switched off in the extension options.' };
+      }
+      return callApi('/ai/draft', {
+        method: 'POST',
+        body: JSON.stringify({ question: message.question }),
+      });
+    }
+
     case 'logApplication':
       return callApi('/applications/log', {
         method: 'POST',

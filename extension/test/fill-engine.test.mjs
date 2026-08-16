@@ -219,6 +219,83 @@ describe('fill engine', () => {
   });
 });
 
+describe('AI drafting (Layer 2)', () => {
+  test('drafts only the free-text question no rule answered', async () => {
+    const doc = mount();
+    const outcomes = engine.runFill(engine.findQuestionBlocks(doc), RULES.filter((r) => r.id !== 'r-why'));
+
+    const asked = [];
+    const after = await engine.draftOpenTextAnswers(outcomes, async (q) => {
+      asked.push(q);
+      return 'I have spent two years on a service desk and want to keep going deeper.';
+    });
+
+    assert.equal(asked.length, 1, 'exactly one draft call');
+    assert.match(asked[0], /Why are you interested/);
+    assert.match(doc.getElementById('q:r3').value, /service desk/);
+
+    const why = after.find((o) => o.block.text.includes('Why are you interested'));
+    assert.equal(why.source, 'ai');
+    assert.equal(why.ruleId, null, 'a draft is never attributed to a confirmed rule');
+  });
+
+  test('never drafts for choice questions — only prose', async () => {
+    const doc = mount();
+    const outcomes = engine.runFill(engine.findQuestionBlocks(doc), RULES);
+
+    const asked = [];
+    await engine.draftOpenTextAnswers(outcomes, async (q) => {
+      asked.push(q);
+      return 'Yes';
+    });
+
+    assert.equal(asked.length, 0, 'the unanswered CCNA radio must not be AI-filled');
+    assert.equal(doc.getElementById('q:r7:opt0').checked, false);
+    assert.equal(doc.getElementById('q:r7:opt1').checked, false);
+  });
+
+  test('a failed draft leaves the question for the human', async () => {
+    const doc = mount();
+    const outcomes = engine.runFill(engine.findQuestionBlocks(doc), RULES.filter((r) => r.id !== 'r-why'));
+
+    const after = await engine.draftOpenTextAnswers(outcomes, async () => null);
+
+    const why = after.find((o) => o.block.text.includes('Why are you interested'));
+    assert.equal(why.status, 'needs-you');
+    assert.equal(doc.getElementById('q:r3').value, '');
+  });
+
+  test('AI drafts are outlined blue, never green', async () => {
+    const doc = mount();
+    const outcomes = engine.runFill(engine.findQuestionBlocks(doc), RULES.filter((r) => r.id !== 'r-why'));
+    const after = await engine.draftOpenTextAnswers(outcomes, async () => 'Drafted prose.');
+
+    engine.applyHighlights(after);
+    assert.equal(doc.querySelectorAll('[data-jobfill-state="ai"]').length, 1);
+
+    const why = after.find((o) => o.block.text.includes('Why are you interested'));
+    assert.notEqual(why.block.container.getAttribute('data-jobfill-state'), 'filled');
+  });
+
+  test('the panel lists drafts separately and says to review them', async () => {
+    const doc = mount();
+    const outcomes = engine.runFill(engine.findQuestionBlocks(doc), RULES.filter((r) => r.id !== 'r-why'));
+    const after = await engine.draftOpenTextAnswers(outcomes, async () => 'Drafted prose here.');
+
+    engine.renderPanel(doc, after, {
+      profile: { id: 'p1', name: 'IT Worker' }, documents: [], rules: RULES,
+      capabilities: { aiDrafting: true },
+    }, { onRefill() {}, async onSaveRule() { return { ok: true }; }, onFocusBlock() {} });
+
+    const panel = doc.getElementById('jobfill-panel');
+    assert.match(panel.textContent, /AI drafted — read these \(1\)/);
+    assert.match(panel.textContent, /AI draft — review before you submit/);
+
+    const approve = [...panel.querySelectorAll('button')].filter((b) => b.textContent === 'Approve & save');
+    assert.equal(approve.length, 1, 'approving a draft promotes it to a saved rule');
+  });
+});
+
 describe('safety rails', () => {
   test('the submit control is found only so it can be avoided', () => {
     const doc = mount();

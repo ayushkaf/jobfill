@@ -22,19 +22,37 @@ export function runFill(
   return blocks.map((block) => {
     const existing = currentValue(block);
     if (existing && !options.overwrite) {
-      return { block, status: 'filled', answer: existing, ruleId: null } satisfies FillOutcome;
+      return {
+        block,
+        status: 'filled',
+        answer: existing,
+        ruleId: null,
+        source: 'existing',
+      } satisfies FillOutcome;
     }
 
     const rule = matchRule(block.text, rules);
     if (!rule) {
-      return { block, status: 'needs-you', answer: null, ruleId: null } satisfies FillOutcome;
+      return {
+        block,
+        status: 'needs-you',
+        answer: null,
+        ruleId: null,
+        source: null,
+      } satisfies FillOutcome;
     }
 
     const result = fillBlock(block, rule.answer);
     if (!result.ok) {
       // A rule matched but its answer is not a valid option here — that is a
       // question for the human, not something to approximate.
-      return { block, status: 'needs-you', answer: null, ruleId: rule.id } satisfies FillOutcome;
+      return {
+        block,
+        status: 'needs-you',
+        answer: null,
+        ruleId: rule.id,
+        source: null,
+      } satisfies FillOutcome;
     }
 
     return {
@@ -42,8 +60,44 @@ export function runFill(
       status: 'filled',
       answer: result.applied,
       ruleId: rule.id,
+      source: 'rule',
     } satisfies FillOutcome;
   });
+}
+
+/**
+ * Second pass: for free-text questions no rule answered, ask the server to
+ * draft one. Drafts are marked `source: 'ai'` and never counted as confirmed —
+ * prose always gets the applicant's eyes before it goes anywhere.
+ */
+export async function draftOpenTextAnswers(
+  outcomes: FillOutcome[],
+  draft: (question: string) => Promise<string | null>,
+): Promise<FillOutcome[]> {
+  const updated: FillOutcome[] = [];
+
+  for (const outcome of outcomes) {
+    const isOpenText = outcome.block.kind === 'textarea';
+    if (outcome.status === 'filled' || !isOpenText) {
+      updated.push(outcome);
+      continue;
+    }
+
+    const text = await draft(outcome.block.text);
+    if (!text) {
+      updated.push(outcome);
+      continue;
+    }
+
+    const result = fillBlock(outcome.block, text);
+    updated.push(
+      result.ok
+        ? { ...outcome, status: 'filled', answer: result.applied, source: 'ai' }
+        : outcome,
+    );
+  }
+
+  return updated;
 }
 
 export function summarise(outcomes: FillOutcome[]) {

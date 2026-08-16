@@ -18,6 +18,7 @@
     "db:generate": "node scripts/set-db-provider.mjs && prisma generate"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.117.1",
     "@prisma/client": "6.19.3",
     "bcryptjs": "^3.0.2",
     "jose": "^6.2.9",
