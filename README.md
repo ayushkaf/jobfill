@@ -1,0 +1,115 @@
+# JobFill
+
+A job-application assistant in two halves that share one codebase:
+
+- **`/web`** — Next.js app where you manage *career profiles* (e.g. "Support Worker", "IT Worker").
+  Each profile owns its own resumes, cover letter, personal details, and a library of saved
+  screening-question answers. It also serves the REST API the extension talks to.
+- **`/extension`** — Chrome Manifest V3 extension that reads your **active profile** and fills SEEK
+  screening questions in place, flagging anything it could not answer.
+
+## The one rule
+
+**JobFill never submits an application.**
+
+No auto-clicking Submit, no headless browsers, no server-side login to job sites. The extension
+fills the form; a human reads it and presses the button. This is not a default to be toggled — it is
+the design. Automated submission gets accounts banned and puts your name on applications you never
+read.
+
+File uploads are likewise never automated — browsers forbid scripted writes to file inputs, and
+that is a feature. The extension instead names which resume to pick and lets SEEK's own saved-resume
+picker do the rest.
+
+## Status
+
+| Phase | Scope | State |
+|---|---|---|
+| 1 | Scaffold, Prisma schema, email+password+OTP auth, sessions, password change | **done** |
+| 2 | Profiles & document upload | not started |
+| 3 | Answer rules + `/api/ext/*` | not started |
+| 4 | Chrome extension + SEEK fill engine | not started |
+| 5 | AI drafting | not started |
+| 6 | Docker, SMTP, production hardening | not started |
+
+## Running it locally
+
+```bash
+npm install
+cp web/.env.example web/.env     # then edit — see below
+npm run db:push                  # creates web/dev.db
+npm run dev                      # http://localhost:3000
+```
+
+Register at `/register`. With `MAIL_DRIVER=console` (the default) **your 6-digit code is printed in
+the terminal running `npm run dev`**, framed in a box — nothing is actually emailed.
+
+### Environment
+
+Everything is read from `web/.env`; `web/.env.example` documents each key. Two must be generated
+before you deploy anywhere real:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"  # JWT_SECRET
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"     # ENCRYPTION_KEY
+```
+
+`DATABASE_URL` decides the database engine. The schema is authored Postgres-first, and
+`web/scripts/set-db-provider.mjs` flips `prisma/schema.prisma` to `sqlite` automatically when the URL
+is not a `postgres://` one — so local dev needs no database server, while production is real
+Postgres. Because the same schema must satisfy both engines, it avoids native enums, `@db.*` column
+attributes and array columns.
+
+## How authentication works
+
+Every sign-in needs two factors: the password, then a 6-digit code emailed to you.
+
+```
+register ──> user created (unverified) ──> code emailed ──> /verify ──> verified + session
+login    ──> password checked           ──> code emailed ──> /verify ──> session (rotated)
+```
+
+A correct password alone gets you a short-lived, signed `jobfill_pending` cookie — never a session.
+Only `POST /api/auth/verify` issues `jobfill_session`. The pending cookie carries the user id, so
+the verify endpoint cannot be aimed at an account the caller has not already unlocked.
+
+Specifics worth knowing:
+
+- **Passwords** — bcrypt cost 12, via `bcryptjs` (pure JS, so no C toolchain on Windows and no
+  node-gyp in the Docker build).
+- **OTPs at rest** — stored as `HMAC-SHA256(code, JWT_SECRET)`, compared with `timingSafeEqual`.
+  A plain digest would be pointless here: six digits is a 10⁶ search space, reversible from a
+  database dump in seconds. Keying the digest with a secret that lives only in the environment means
+  a dump alone reveals nothing.
+- **Attempts** — 5 wrong guesses kill the code permanently.
+- **Send throttle** — 1 code per minute and 5 per hour, per user, counted from the `OtpCode` table
+  rather than an in-memory bucket so it survives restarts and works across multiple instances.
+  *Consequence:* registering, signing out, and signing straight back in inside 60 seconds is
+  rate-limited. That is the specified behaviour, not a bug.
+- **No account enumeration** — `/register` returns an identical response whether or not the address
+  is taken (the real owner gets a "you already have an account" email instead), and `/login` answers
+  "Invalid email or password." for both a wrong password and an unknown address, burning equivalent
+  bcrypt time on the unknown-address path so latency does not leak either.
+- **CSRF** — session cookies are `httpOnly`, `sameSite=strict`, `secure` in production. No
+  cross-site request ever carries the session, so state-changing POSTs need no separate token.
+- **Authorisation boundary** — `src/middleware.ts` only checks whether a session cookie *exists*, as
+  a cheap redirect. Real verification is `requireUser()` in `src/app/(app)/layout.tsx`, which
+  validates the JWT signature and re-reads the user, so a deleted account cannot ride a valid token.
+
+## Layout
+
+```
+web/
+  prisma/schema.prisma        full data model (all six phases)
+  scripts/set-db-provider.mjs postgres/sqlite provider switch
+  src/app/(auth)/             /register, /login, /verify
+  src/app/(app)/              signed-in shell: /dashboard, /settings
+  src/app/api/auth/*          register, login, verify, resend, logout
+  src/app/api/account/*       password change
+  src/lib/auth/               password, otp, session
+  src/lib/mailer/             Mailer interface + console and smtp drivers
+  src/lib/env.ts              Zod-validated environment contract
+extension/                    Phase 4
+```
+
+Deployment (Docker, nginx, Let's Encrypt) is Phase 6.
