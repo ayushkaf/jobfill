@@ -5,6 +5,7 @@ import { getProfile } from '@/lib/profiles';
 import { ProfileDetailsForm } from './profile-details-form';
 import { DocumentsPanel } from './documents-panel';
 import { ProfileActions } from './profile-actions';
+import { AnswerRulesPanel } from './answer-rules-panel';
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -74,14 +75,16 @@ export default async function ProfilePage({ params }: Props) {
         documents={coverLetters}
       />
 
-      <section className="card">
-        <h2 className="text-sm font-medium uppercase tracking-wide text-slate-400">
-          Saved answers
-        </h2>
-        <p className="mt-3 text-sm text-slate-400">
-          The screening-answer library arrives in Phase 3, together with the extension API.
-        </p>
-      </section>
+      <AnswerRulesPanel
+        profileId={profile.id}
+        rules={profile.answerRules.map((r) => ({
+          id: r.id,
+          keywords: r.keywords,
+          answer: r.answer,
+          source: r.source,
+          timesUsed: r.timesUsed,
+        }))}
+      />
     </div>
   );
 }

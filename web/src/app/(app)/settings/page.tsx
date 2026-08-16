@@ -1,8 +1,12 @@
 import { requireUser } from '@/lib/auth/session';
+import { listTokens } from '@/lib/ext/tokens';
+import { env } from '@/lib/env';
 import { ChangePasswordForm } from './change-password-form';
+import { TokensPanel } from './tokens-panel';
 
 export default async function SettingsPage() {
   const user = await requireUser();
+  const tokens = await listTokens(user.id);
 
   return (
     <div className="space-y-8">
@@ -38,12 +42,20 @@ export default async function SettingsPage() {
         <ChangePasswordForm />
       </section>
 
+      <TokensPanel
+        apiBaseUrl={`${env().APP_URL}/api/ext`}
+        tokens={tokens.map((t) => ({
+          id: t.id,
+          label: t.label,
+          createdAt: t.createdAt.toISOString(),
+          lastUsedAt: t.lastUsedAt?.toISOString() ?? null,
+        }))}
+      />
+
       <section className="card">
-        <h2 className="text-sm font-medium uppercase tracking-wide text-slate-400">
-          Extension tokens
-        </h2>
+        <h2 className="text-sm font-medium uppercase tracking-wide text-slate-400">AI drafting</h2>
         <p className="mt-3 text-sm text-slate-400">
-          Extension pairing tokens and the Anthropic API key land in Phase 3 and Phase 5.
+          The optional Anthropic API key lands in Phase 5.
         </p>
       </section>
     </div>
