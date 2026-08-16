@@ -29,7 +29,7 @@ criteria and demo it before starting the next.
 | 5 | AI drafting + polish | **done** |
 | 6 | Production readiness | deferred until after 7 |
 | 7 | AI decision engine ("the brain") | **done** |
-| 8 | Admin console | next |
+| 8 | Admin console | designed + reviewed; build next |
 | 9 | Universal site engine | |
 
 ---
