@@ -1,0 +1,166 @@
+// JobFill data model.
+//
+// Authored Postgres-first. `scripts/set-db-provider.mjs` flips the provider
+// line below to `sqlite` when DATABASE_URL is not a postgres:// URL, so the
+// same schema has to work on both engines. That rules out:
+//   - native `enum` types      -> use String + a documented value set + Zod
+//   - `@db.*` column attrs     -> Prisma's defaults map fine on both
+//   - scalar list fields       -> use a delimited String
+// Keep those rules in mind when extending this file.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  passwordHash    String
+  emailVerifiedAt DateTime?
+
+  // Anthropic key for AI drafting (Phase 5). Encrypted at rest with ENCRYPTION_KEY.
+  anthropicKeyEnc String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  otpCodes  OtpCode[]
+  profiles  Profile[]
+  apiTokens ApiToken[]
+
+  @@index([createdAt])
+}
+
+/// One-time codes for signup / login / password reset.
+/// `codeHash` is an HMAC-SHA256 of the code (never the code itself).
+model OtpCode {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  codeHash String
+  /// "signup" | "login" | "reset"
+  purpose  String
+
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int       @default(0)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, purpose, createdAt])
+  @@index([expiresAt])
+}
+
+/// A career persona, e.g. "Support Worker" or "IT Worker".
+/// Exactly one Profile per User may have isActive = true; enforced in a
+/// transaction in the service layer (a partial unique index is not portable
+/// across Postgres and SQLite).
+model Profile {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name     String
+  title    String?
+  isActive Boolean @default(false)
+
+  // Personal / screening defaults reused across applications.
+  firstName      String?
+  lastName       String?
+  phone          String?
+  suburb         String?
+  postcode       String?
+  workRights     String?
+  noticePeriod   String?
+  expectedSalary String?
+
+  currentRole String?
+  skills      String?
+  aiNotes     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  documents       Document[]
+  answerRules     AnswerRule[]
+  applicationLogs ApplicationLog[]
+
+  @@index([userId, isActive])
+}
+
+model Document {
+  id        String  @id @default(cuid())
+  profileId String
+  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  /// "resume" | "coverLetter"
+  kind        String
+  label       String
+  filename    String
+  storagePath String
+  mimeType    String
+  sizeBytes   Int
+  isDefault   Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  @@index([profileId, kind])
+}
+
+/// A saved answer keyed by keywords that must ALL appear in the question text.
+model AnswerRule {
+  id        String  @id @default(cuid())
+  profileId String
+  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  /// Comma-separated, lowercased. Every keyword must match for the rule to fire.
+  keywords String
+  answer   String
+  /// "manual" | "learned"
+  source    String @default("manual")
+  timesUsed Int    @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([profileId])
+}
+
+model ApplicationLog {
+  id        String  @id @default(cuid())
+  profileId String
+  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  site        String
+  jobTitle    String?
+  jobUrl      String?
+  filledCount Int     @default(0)
+  reviewCount Int     @default(0)
+
+  createdAt DateTime @default(now())
+
+  @@index([profileId, createdAt])
+}
+
+/// Long-lived bearer token used by the browser extension.
+/// Only the SHA-256 hash is stored; the plaintext is shown once on creation.
+model ApiToken {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash  String    @unique
+  label      String
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
