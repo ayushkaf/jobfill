@@ -1,0 +1,65 @@
+import { prisma } from '@/lib/db';
+import { ok, readJson, serverError } from '@/lib/http';
+import { hashPassword } from '@/lib/auth/password';
+import { checkSendRate, issueOtp } from '@/lib/auth/otp';
+import { startPending } from '@/lib/auth/session';
+import { sendAccountExistsEmail, sendOtpEmail } from '@/lib/mailer';
+import { registerSchema } from '@/lib/validation/auth';
+
+export const runtime = 'nodejs';
+
+/**
+ * POST /api/auth/register — step 1 of signup.
+ *
+ * Always answers with the same generic body so this endpoint cannot be used to
+ * enumerate which email addresses have accounts. The three branches below
+ * differ only in what gets emailed.
+ */
+export async function POST(req: Request) {
+  const parsed = await readJson(req, registerSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const { email, password } = parsed.data;
+  const generic = ok({ ok: true, next: '/verify' });
+
+  try {
+    const existing = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, emailVerifiedAt: true },
+    });
+
+    // Branch 1 — already a verified account. Say nothing here; tell the real
+    // owner by email and let them log in.
+    if (existing?.emailVerifiedAt) {
+      await sendAccountExistsEmail(email);
+      await startPending({ userId: existing.id, email, purpose: 'signup' });
+      return generic;
+    }
+
+    // Branch 2 — signup was started before but never confirmed. Reclaim it:
+    // an unverified record proves nobody controls that inbox yet, so resetting
+    // the password on it is safe and lets an interrupted signup resume.
+    const user = existing
+      ? await prisma.user.update({
+          where: { id: existing.id },
+          data: { passwordHash: await hashPassword(password) },
+          select: { id: true },
+        })
+      : // Branch 3 — genuinely new.
+        await prisma.user.create({
+          data: { email, passwordHash: await hashPassword(password) },
+          select: { id: true },
+        });
+
+    const gate = await checkSendRate(user.id);
+    if (gate.allowed) {
+      const code = await issueOtp(user.id, 'signup');
+      await sendOtpEmail(email, code, 'signup');
+    }
+
+    await startPending({ userId: user.id, email, purpose: 'signup' });
+    return generic;
+  } catch (err) {
+    return serverError('register', err);
+  }
+}
