@@ -49,6 +49,18 @@ export const applicationLogSchema = z.object({
   /** Rules the extension actually applied, so timesUsed reflects reality. */
   usedRuleIds: z.array(z.string()).max(200).optional(),
   profileId: z.string().min(1).optional(),
+
+  // Layer breakdown + AI spend. All optional so a Phase 4/5-era extension keeps
+  // logging successfully against a Phase 7 server.
+  layer1Count: z.number().int().min(0).max(1000).default(0),
+  layer2Count: z.number().int().min(0).max(1000).default(0),
+  layer3Count: z.number().int().min(0).max(1000).default(0),
+  cacheHits: z.number().int().min(0).max(1000).default(0),
+  cacheMisses: z.number().int().min(0).max(1000).default(0),
+  decideCalls: z.number().int().min(0).max(100).default(0),
+  inputTokens: z.number().int().min(0).max(10_000_000).default(0),
+  outputTokens: z.number().int().min(0).max(10_000_000).default(0),
+  estimatedCostMicros: z.number().int().min(0).max(1_000_000_000).default(0),
 });
 
 export const draftSchema = z.object({

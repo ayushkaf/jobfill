@@ -85,6 +85,23 @@ async function handle(message: BgRequest): Promise<BgResponse> {
         body: JSON.stringify({ question: message.question, answer: message.answer }),
       });
 
+    case 'decide': {
+      const settings = await getSettings();
+      if (!settings.aiDrafting) {
+        return { ok: false, error: 'AI answering is switched off in the extension options.' };
+      }
+      // ONE call for the whole page — never one per question.
+      return callApi('/ai/decide', {
+        method: 'POST',
+        body: JSON.stringify({
+          jobTitle: message.jobTitle,
+          jobUrl: message.jobUrl,
+          jobDescription: message.jobDescription,
+          questions: message.questions,
+        }),
+      });
+    }
+
     case 'draft': {
       // Respect the user's own toggle before spending their Anthropic credit.
       const settings = await getSettings();

@@ -103,8 +103,12 @@ export function renderPanel(
 
   const filled = outcomes.filter((o) => o.status === 'filled');
   const needsYou = outcomes.filter((o) => o.status !== 'filled');
-  const aiDrafted = filled.filter((o) => o.source === 'ai');
-  const fromRules = filled.filter((o) => o.source !== 'ai');
+  // "AI answered — double-check these" is everything the engine inferred rather
+  // than read straight off a confirmed answer. Medium confidence is the whole
+  // point of the section: it is right often enough to save typing and wrong
+  // often enough to need eyes.
+  const aiDrafted = filled.filter((o) => o.source === 'ai' && o.confidence !== 'high');
+  const fromRules = filled.filter((o) => o.source !== 'ai' || o.confidence === 'high');
 
   const panel = el(doc, 'div');
   panel.id = PANEL_ID;
@@ -160,6 +164,14 @@ export function renderPanel(
       question.addEventListener('click', () => callbacks.onFocusBlock(outcome));
       item.append(question);
 
+      // If the engine looked at this and declined, say so — "your profile
+      // doesn't cover this" is far more useful than silence.
+      if (outcome.reason) {
+        const why = el(doc, 'div', undefined, outcome.reason);
+        why.style.cssText = 'color:#fdba74;font-size:11px;margin:-2px 0 6px';
+        item.append(why);
+      }
+
       // Save-as-rule: the learning loop. Pre-filled with whatever the user has
       // already typed into the field, so the common path is one click.
       const row = el(doc, 'div', 'jf-save');
@@ -205,7 +217,7 @@ export function renderPanel(
   // Prose the machine wrote is the thing most worth re-reading, so it gets its
   // own section rather than being mixed in with answers the user confirmed.
   if (aiDrafted.length > 0) {
-    body.append(el(doc, 'h4', undefined, `AI drafted — read these (${aiDrafted.length})`));
+    body.append(el(doc, 'h4', undefined, `AI answered — double-check these (${aiDrafted.length})`));
 
     for (const outcome of aiDrafted) {
       const item = el(doc, 'div', 'jf-item');
@@ -216,7 +228,16 @@ export function renderPanel(
       const answer = el(doc, 'div', undefined, outcome.answer ?? '');
       answer.style.color = '#7dd3fc';
 
-      const caption = el(doc, 'div', undefined, 'AI draft — review before you submit');
+      // Always show WHY. An answer with no visible justification is exactly the
+      // kind of thing an applicant skims past and submits.
+      const caption = el(
+        doc,
+        'div',
+        undefined,
+        outcome.reason
+          ? `${outcome.reason}${outcome.cached ? ' (cached)' : ''}`
+          : 'AI answer — review before you submit',
+      );
       caption.style.cssText = 'color:#38bdf8;font-size:11px;margin-top:4px';
 
       // Approving a draft turns it into a Layer-1 rule, so the same question

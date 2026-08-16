@@ -1,12 +1,12 @@
 import { findQuestionBlocks, getJobContext, isApplyPage, SITE } from './seek-adapter';
-import { draftOpenTextAnswers, runFill, summarise } from './engine/run';
-import { applyHighlights, clearHighlights, injectStyles } from './engine/highlight';
+import { decideRemaining, runFill, summarise } from './engine/run';
+import { annotateReasons, applyHighlights, clearHighlights, injectStyles } from './engine/highlight';
 import { renderPanel } from './panel';
 import type {
   ActiveProfileResponse,
   BgRequest,
   BgResponse,
-  DraftResponse,
+  DecideResponse,
   FillOutcome,
 } from './shared/types';
 
@@ -38,24 +38,38 @@ async function fill(): Promise<void> {
 
   clearHighlights(document);
 
+  const job = getJobContext(document);
+
+  // ---- Layer 1: exact saved answers. Instant, free, always trusted. -------
   const blocks = findQuestionBlocks(document);
   let outcomes = runFill(blocks, profile.rules);
+  let usage: DecideResponse['usage'] | null = null;
 
-  // Layer 2: only free-text boxes no saved answer covered, and only when the
-  // account actually has AI configured.
+  // ---- Layer 2: ONE batched call for everything Layer 1 could not do. ----
   if (profile.capabilities.aiDrafting) {
-    outcomes = await draftOpenTextAnswers(outcomes, async (question) => {
-      const res = await send<DraftResponse>({ type: 'draft', question });
+    const decided = await decideRemaining(outcomes, async (questions) => {
+      const res = await send<DecideResponse>({
+        type: 'decide',
+        jobTitle: job.title,
+        jobUrl: job.url,
+        jobDescription: scrapeJobDescription(document),
+        questions,
+      });
       if (!res.ok) {
-        console.info('[JobFill] draft skipped:', res.error);
+        console.info('[JobFill] decide skipped:', res.error);
         return null;
       }
-      return res.data.answer;
+      return res.data;
     });
+
+    outcomes = decided.outcomes;
+    usage = decided.usage;
   }
 
+  // ---- Layer 3 is whatever is still orange: the human. -------------------
   lastOutcomes = outcomes;
   applyHighlights(outcomes);
+  annotateReasons(outcomes);
 
   renderPanel(document, outcomes, profile, {
     onRefill: () => void fill(),
@@ -77,7 +91,6 @@ async function fill(): Promise<void> {
   });
 
   const stats = summarise(outcomes);
-  const job = getJobContext(document);
 
   void send({
     type: 'logApplication',
@@ -87,7 +100,23 @@ async function fill(): Promise<void> {
     filledCount: stats.filledCount,
     reviewCount: stats.reviewCount,
     usedRuleIds: stats.usedRuleIds,
+    layer1Count: stats.layer1Count,
+    layer2Count: stats.layer2Count,
+    layer3Count: stats.layer3Count,
+    cacheHits: usage?.cacheHits ?? 0,
+    cacheMisses: usage?.cacheMisses ?? 0,
+    decideCalls: usage?.decideCalls ?? 0,
+    inputTokens: usage?.inputTokens ?? 0,
+    outputTokens: usage?.outputTokens ?? 0,
+    estimatedCostMicros: usage?.estimatedCostMicros ?? 0,
   });
+}
+
+/** First ~1500 chars of the posting, as context for the decision engine. */
+function scrapeJobDescription(doc: Document): string | null {
+  const el = doc.querySelector('[data-automation="jobAdDetails"], [data-testid="jobAdDetails"], article');
+  const text = el?.textContent?.replace(/\s+/g, ' ').trim();
+  return text ? text.slice(0, 1500) : null;
 }
 
 async function start(): Promise<void> {

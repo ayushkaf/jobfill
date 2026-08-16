@@ -1,6 +1,12 @@
 import { matchRule } from '../shared/matcher';
 import { currentValue, fillBlock } from './filler';
-import type { FillOutcome, ProfileRule, QuestionBlock } from '../shared/types';
+import type {
+  DecideQuestionPayload,
+  DecideResponse,
+  FillOutcome,
+  ProfileRule,
+  QuestionBlock,
+} from '../shared/types';
 
 export interface RunOptions {
   /** Overwrite fields that already contain something. Off by default. */
@@ -100,6 +106,95 @@ export async function draftOpenTextAnswers(
   return updated;
 }
 
+/** Map a discovered block to the shape /decide expects. */
+function toPayload(block: QuestionBlock): DecideQuestionPayload {
+  const kind: DecideQuestionPayload['kind'] =
+    block.kind === 'textarea' || block.kind === 'text'
+      ? 'freetext'
+      : block.kind === 'select'
+        ? 'select'
+        : 'choice';
+
+  const maxLength =
+    (block.controls[0] as HTMLInputElement | HTMLTextAreaElement | undefined)?.maxLength ?? -1;
+
+  return {
+    id: block.id,
+    text: block.text,
+    kind,
+    options: block.options,
+    ...(maxLength > 0 ? { maxLength } : {}),
+  };
+}
+
+/**
+ * Layer 2: every question Layer 1 could not answer goes to the server in ONE
+ * call, and the decisions come back with a confidence and a reason.
+ *
+ * Confidence drives what happens next, and the mapping is deliberate:
+ *   high   -> fill, green   (a confirmed answer or the profile settles it)
+ *   medium -> fill, BLUE    (a reasonable inference — read it before you submit)
+ *   low    -> DO NOT FILL   (the profile genuinely lacks it; this is Layer 3)
+ *
+ * A low decision is never written to the page. That is what keeps a
+ * certification the applicant does not hold from ever being asserted.
+ */
+export async function decideRemaining(
+  outcomes: FillOutcome[],
+  ask: (questions: DecideQuestionPayload[]) => Promise<DecideResponse | null>,
+): Promise<{ outcomes: FillOutcome[]; usage: DecideResponse['usage'] | null }> {
+  const open = outcomes.filter((o) => o.status !== 'filled');
+  if (open.length === 0) return { outcomes, usage: null };
+
+  const response = await ask(open.map((o) => toPayload(o.block)));
+  if (!response) return { outcomes, usage: null };
+
+  const byId = new Map(response.decisions.map((d) => [d.id, d]));
+
+  const updated = outcomes.map((outcome) => {
+    const decision = byId.get(outcome.block.id);
+    if (!decision || outcome.status === 'filled') return outcome;
+
+    // Low confidence means the profile does not support an answer. Leave the
+    // field untouched and hand it to the human, carrying the reason across so
+    // the panel can say why.
+    if (decision.confidence === 'low' || decision.answer === null) {
+      return {
+        ...outcome,
+        status: 'needs-you' as const,
+        confidence: 'low' as const,
+        reason: decision.reason,
+        cached: decision.source === 'cache',
+      };
+    }
+
+    const result = fillBlock(outcome.block, decision.answer);
+    if (!result.ok) {
+      // The engine picked something this page does not actually offer. Never
+      // approximate — hand it over.
+      return {
+        ...outcome,
+        status: 'needs-you' as const,
+        confidence: 'low' as const,
+        reason: result.reason,
+        cached: false,
+      };
+    }
+
+    return {
+      ...outcome,
+      status: 'filled' as const,
+      answer: result.applied,
+      source: 'ai' as const,
+      confidence: decision.confidence,
+      reason: decision.reason,
+      cached: decision.source === 'cache',
+    };
+  });
+
+  return { outcomes: updated, usage: response.usage };
+}
+
 export function summarise(outcomes: FillOutcome[]) {
   const filled = outcomes.filter((o) => o.status === 'filled');
   const needsYou = outcomes.filter((o) => o.status !== 'filled');
@@ -107,6 +202,11 @@ export function summarise(outcomes: FillOutcome[]) {
     total: outcomes.length,
     filledCount: filled.length,
     reviewCount: needsYou.length,
+    // Which layer answered how much — the number that shows whether the
+    // learning loop is working. Layer 1 should grow and layer 2 shrink.
+    layer1Count: filled.filter((o) => o.source === 'rule' || o.source === 'existing').length,
+    layer2Count: filled.filter((o) => o.source === 'ai').length,
+    layer3Count: needsYou.length,
     usedRuleIds: Array.from(
       new Set(filled.map((o) => o.ruleId).filter((id): id is string => Boolean(id))),
     ),

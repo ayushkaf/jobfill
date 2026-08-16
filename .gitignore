@@ -31,3 +31,6 @@ npm-debug.log*
 coverage/
 *.tsbuildinfo
 next-env.d.ts
+
+# test bundles
+web/test/dist/

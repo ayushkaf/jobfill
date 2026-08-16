@@ -38,6 +38,11 @@ export function normaliseQuestion(text: string): string {
   return text
     .toLowerCase()
     .replace(/[‘’]/g, "'")
+    // Fold dash variants to a plain hyphen BEFORE the strip below. Without
+    // this, an en-dash becomes a space while a hyphen survives, so a page
+    // offering "1–2 years" never matches an answer written "1-2 years" and the
+    // question falls to the human for no reason.
+    .replace(/[‐-―−]/g, '-')
     .replace(/[^a-z0-9'+\- ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

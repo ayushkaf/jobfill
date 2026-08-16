@@ -86,14 +86,84 @@ model Profile {
   /// A paragraph the user actually wrote, so AI-drafted prose sounds like them.
   writingSample String?
 
+  /// Generation stamp for the Phase 7 DecisionCache. Incremented in the same
+  /// transaction as ANY Profile field update and ANY AnswerRule create/update/
+  /// delete. Cache rows carrying an older value are dead on read — which is
+  /// what stops an in-flight /decide call from writing a row derived from
+  /// context the user has already changed.
+  ///
+  /// Deliberately NOT bumped by recordRuleUsage(): timesUsed fires on every
+  /// fill, and bumping there would pin the cache hit rate at zero.
+  aiContextVersion Int @default(1)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   documents       Document[]
   answerRules     AnswerRule[]
   applicationLogs ApplicationLog[]
+  decisionCache   DecisionCache[]
 
   @@index([userId, isActive])
+}
+
+/// One memoised AI decision, so a question that job sites reuse never costs a
+/// second API call.
+///
+/// Scoped to a Profile: a decision is a statement about a specific person, and
+/// cross-profile reuse is forbidden.
+///
+/// ONLY choice/select decisions are stored. jobTitle/jobUrl/jobDescription are
+/// deliberately absent from the key, so anything job-dependent — which is every
+/// free-text answer — must never land here. Caching "Why are you interested in
+/// this position?" would paste a motivation written for a different employer.
+///
+/// A row is usable only when contextVersion == profile.aiContextVersion AND
+/// promptVersion == current AND expiresAt > now. The stored answer is then
+/// re-projected onto the caller's own options array before it is returned, so
+/// the extension always receives byte-exact members of ITS list.
+model DecisionCache {
+  id        String  @id @default(cuid())
+  profileId String
+  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  /// sha256 of normaliseForCache(questionText) — fixed width, indexes the same
+  /// on both engines.
+  questionHash String
+  /// 128-bit digest of shape + count + the case-folded, de-duped, code-point
+  /// sorted canonical option set.
+  optionsHash  String
+
+  /// Normalised question, truncated. For the admin "top questions" view and for
+  /// debugging a bad key. NEVER used for matching.
+  questionText String
+
+  /// The chosen option in canonical form; null for a low-confidence decision.
+  answer      String?
+  /// "high" | "medium" | "low"
+  confidence  String
+  /// One-line justification, shown inline next to the filled field.
+  reason      String
+  /// "standard" | "credential" — credential answers get a short TTL because the
+  /// underlying fact (a licence, a visa) expires in the real world.
+  sensitivity String @default("standard")
+
+  /// Retires the row when the profile or its AnswerRules change.
+  contextVersion Int
+  /// Retires the row when the system prompt, model, or key algorithm changes.
+  promptVersion  String
+
+  hits       Int       @default(0)
+  lastUsedAt DateTime?
+  /// Hard freshness ceiling: 90d standard, 14d credential, 7d low/null.
+  expiresAt  DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([profileId, questionHash, optionsHash])
+  @@index([profileId, contextVersion])
+  @@index([expiresAt])
 }
 
 model Document {
@@ -144,6 +214,23 @@ model ApplicationLog {
   jobUrl      String?
   filledCount Int     @default(0)
   reviewCount Int     @default(0)
+
+  /// Which layer answered how much — this is what shows whether the learning
+  /// loop is actually working (layer 1 should grow, layer 2 shrink, over time).
+  layer1Count Int @default(0)
+  layer2Count Int @default(0)
+  layer3Count Int @default(0)
+
+  /// DecisionCache effectiveness for this fill.
+  cacheHits   Int @default(0)
+  cacheMisses Int @default(0)
+
+  /// Token spend for the one /decide call, and its cost in micro-dollars
+  /// (integer: storing money as a float is a bug waiting to happen).
+  decideCalls       Int @default(0)
+  inputTokens       Int @default(0)
+  outputTokens      Int @default(0)
+  estimatedCostMicros Int @default(0)
 
   createdAt DateTime @default(now())
 

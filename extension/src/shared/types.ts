@@ -18,18 +18,52 @@ export type FillStatus = 'filled' | 'needs-you' | 'failed';
 /** Where an answer came from — drives the outline colour and the review copy. */
 export type AnswerSource = 'rule' | 'existing' | 'ai' | null;
 
+export type Confidence = 'high' | 'medium' | 'low';
+
 export interface FillOutcome {
   block: QuestionBlock;
   status: FillStatus;
   answer: string | null;
   ruleId: string | null;
   source: AnswerSource;
+  /** Layer 2 only: how sure the engine was, and why. */
+  confidence?: Confidence;
+  reason?: string;
+  /** True when the decision came from the server-side cache rather than a call. */
+  cached?: boolean;
 }
 
 export interface DraftResponse {
   answer: string;
   source: 'ai';
   notice: string;
+}
+
+/** One question sent to POST /api/ext/ai/decide. */
+export interface DecideQuestionPayload {
+  id: string;
+  text: string;
+  kind: 'choice' | 'select' | 'freetext';
+  options: string[];
+  maxLength?: number;
+}
+
+export interface DecideResponse {
+  decisions: Array<{
+    id: string;
+    answer: string | null;
+    confidence: Confidence;
+    reason: string;
+    source: 'cache' | 'ai';
+  }>;
+  usage: {
+    cacheHits: number;
+    cacheMisses: number;
+    decideCalls: number;
+    inputTokens: number;
+    outputTokens: number;
+    estimatedCostMicros: number;
+  };
 }
 
 export interface ProfileRule {
@@ -77,6 +111,13 @@ export type BgRequest =
   | { type: 'learn'; question: string; answer: string }
   | { type: 'draft'; question: string }
   | {
+      type: 'decide';
+      jobTitle: string | null;
+      jobUrl: string | null;
+      jobDescription: string | null;
+      questions: DecideQuestionPayload[];
+    }
+  | {
       type: 'logApplication';
       site: string;
       jobTitle: string | null;
@@ -84,6 +125,15 @@ export type BgRequest =
       filledCount: number;
       reviewCount: number;
       usedRuleIds: string[];
+      layer1Count: number;
+      layer2Count: number;
+      layer3Count: number;
+      cacheHits: number;
+      cacheMisses: number;
+      decideCalls: number;
+      inputTokens: number;
+      outputTokens: number;
+      estimatedCostMicros: number;
     };
 
 export type BgResponse<T = unknown> =

@@ -49,14 +49,38 @@ export function clearHighlights(doc: Document): void {
   doc.querySelectorAll('.jobfill-note').forEach((el) => el.remove());
 }
 
-function stateOf(outcome: FillOutcome): 'filled' | 'needs-you' | 'ai' {
+/**
+ * Green means "an answer you confirmed". Blue means "a machine inferred this —
+ * read it". Orange means "this one is yours". A medium-confidence AI answer is
+ * never green, and a low-confidence one is never filled at all.
+ */
+export function stateOf(outcome: FillOutcome): 'filled' | 'needs-you' | 'ai' {
   if (outcome.status !== 'filled') return 'needs-you';
-  return outcome.source === 'ai' ? 'ai' : 'filled';
+  if (outcome.source !== 'ai') return 'filled';
+  // High confidence still reads as AI-authored, because it is.
+  return outcome.confidence === 'high' ? 'filled' : 'ai';
 }
 
 export function applyHighlights(outcomes: FillOutcome[]): void {
   for (const outcome of outcomes) {
     outcome.block.container.setAttribute(ATTR, stateOf(outcome));
+  }
+}
+
+/**
+ * Put the engine's own one-line reason under each field it touched, so the
+ * applicant can always see WHY an answer is there without opening the panel.
+ */
+export function annotateReasons(outcomes: FillOutcome[]): void {
+  for (const outcome of outcomes) {
+    if (!outcome.reason) continue;
+    const prefix =
+      outcome.status !== 'filled'
+        ? 'Needs you'
+        : outcome.confidence === 'high'
+          ? 'AI'
+          : 'AI — check this';
+    annotate(outcome, `${prefix}: ${outcome.reason}`);
   }
 }
 

@@ -5,8 +5,8 @@
  * Nothing here is shipped in the extension bundles.
  */
 export { findQuestionBlocks, findResumeStep, findSubmitControl, getJobContext, isApplyPage, SITE } from './seek-adapter';
-export { runFill, summarise, draftOpenTextAnswers } from './engine/run';
+export { runFill, summarise, draftOpenTextAnswers, decideRemaining } from './engine/run';
 export { fillBlock, currentValue } from './engine/filler';
 export { matchRule, matchOption, normaliseQuestion } from './shared/matcher';
-export { applyHighlights, clearHighlights, injectStyles } from './engine/highlight';
+export { applyHighlights, clearHighlights, injectStyles, annotateReasons, stateOf } from './engine/highlight';
 export { renderPanel, removePanel } from './panel';

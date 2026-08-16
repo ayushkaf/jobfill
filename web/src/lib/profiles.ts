@@ -86,6 +86,11 @@ export async function updateProfile(
     return prisma.profile.findUnique({ where: { id: profileId } });
   }
 
+  // Any profile edit retires every cached AI decision for this profile. No
+  // field-level diffing: deciding which fields "matter" is exactly the
+  // cleverness that produces a stale answer about an expired licence.
+  data.aiContextVersion = { increment: 1 };
+
   return prisma.profile.update({ where: { id: profileId }, data });
 }
 

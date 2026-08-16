@@ -288,8 +288,9 @@ describe('AI drafting (Layer 2)', () => {
     }, { onRefill() {}, async onSaveRule() { return { ok: true }; }, onFocusBlock() {} });
 
     const panel = doc.getElementById('jobfill-panel');
-    assert.match(panel.textContent, /AI drafted — read these \(1\)/);
-    assert.match(panel.textContent, /AI draft — review before you submit/);
+    // Phase 7 renamed this section to the addendum's wording.
+    assert.match(panel.textContent, /AI answered — double-check these \(1\)/);
+    assert.match(panel.textContent, /review before you submit|Drafted prose/);
 
     const approve = [...panel.querySelectorAll('button')].filter((b) => b.textContent === 'Approve & save');
     assert.equal(approve.length, 1, 'approving a draft promotes it to a saved rule');
