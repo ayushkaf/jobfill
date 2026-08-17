@@ -27,3 +27,4 @@ export {
   readApplicationJobs,
 } from '../src/lib/admin/support';
 export { resolveSitePolicy, requireFillableSite, requireLiveSite, invalidateSitePolicyCache } from '../src/lib/sites/policy';
+export { sanitiseSkeleton } from '../src/lib/sites/skeleton';
