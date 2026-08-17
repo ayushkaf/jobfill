@@ -15,3 +15,5 @@ export { checkScope, scopeOf, refusalReason, partitionBySafety } from './engine/
 export { normaliseHost, permissionPatternFor, isBuiltinHost, BUILTIN_HOSTS } from './shared/host';
 export { planReconcile, scriptIdFor, hostFromScriptId } from './sites/reconcile';
 export { rootOf, labelFor, ariaLabelledBy, resolveQuestionText, optionLabelFor, cleanText } from './adapters/labels';
+export { findQuestionBlocksGeneric, DEFAULT_BUDGET } from './adapters/generic';
+export { selectAdapter } from './adapters/index';
