@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  Employer career portal: the hostile-by-incompetence case. No <label>, no
+  aria-*, no ids worth anything. The only clue to what a field means is its
+  placeholder, or a bare text node sitting above it.
+
+  This is what the "questionTextAbove walk" exists for, and it is the fixture
+  most likely to produce a WRONG guess — which is precisely why detection-only
+  mode must run before any fill on a new site.
+-->
+<html lang="en">
+<head><meta charset="utf-8"><title>Careers — Apply</title></head>
+<body>
+  <div class="wrap">
+    <h2>Tell us about yourself</h2>
+
+    <!-- placeholder is the only label -->
+    <div class="row">
+      <input type="text" name="f1" placeholder="Years of aged care experience" />
+    </div>
+
+    <!-- bare text node above the control -->
+    <div class="row">
+      Do you have a current First Aid certificate?
+      <input type="text" name="f2" />
+    </div>
+
+    <div class="row">
+      What is your expected hourly rate?
+      <input type="text" name="f3" />
+    </div>
+
+    <!-- a table layout, because of course -->
+    <table>
+      <tr>
+        <td>Are you available for weekend shifts?</td>
+        <td><input type="text" name="f4" /></td>
+      </tr>
+    </table>
+
+    <div class="row">
+      <textarea name="f5" placeholder="Anything else you would like us to know?"></textarea>
+    </div>
+
+    <!-- Decoys the adapter must NOT report as questions. -->
+    <div class="row">
+      <input type="hidden" name="csrf" value="abc123" />
+      <input type="search" placeholder="Search this site" name="site-search" />
+    </div>
+
+    <button type="submit">Send application</button>
+  </div>
+</body>
+</html>

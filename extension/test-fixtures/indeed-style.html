@@ -1,0 +1,55 @@
+<!doctype html>
+<!--
+  Indeed-ish: the well-behaved case. Every control has a real <label for="...">
+  pointing at a real id. If the generic adapter cannot do this one, nothing else
+  matters.
+
+  Deliberately includes the awkward-but-legal bits that show up on real Indeed
+  pages: a fieldset/legend radio group, a select whose first option is a
+  placeholder, and a required marker inside the label text.
+-->
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply — Support Worker — Indeed-style</title></head>
+<body>
+  <header><h1>Apply to Community Support Worker</h1></header>
+
+  <form id="application" action="/submit" method="post">
+    <h2>Screening questions</h2>
+
+    <div class="question">
+      <label for="q-exp">How many years of experience do you have in disability support? <span aria-hidden="true">*</span></label>
+      <input type="text" id="q-exp" name="q_exp" />
+    </div>
+
+    <div class="question">
+      <label for="q-licence">Do you hold a current Australian driver's licence?</label>
+      <select id="q-licence" name="q_licence">
+        <option value="">Select an answer</option>
+        <option>Yes</option>
+        <option>No</option>
+      </select>
+    </div>
+
+    <fieldset class="question">
+      <legend>Are you willing to undergo a National Police Check?</legend>
+      <label for="q-police-yes">Yes</label>
+      <input type="radio" id="q-police-yes" name="q_police" value="Yes" />
+      <label for="q-police-no">No</label>
+      <input type="radio" id="q-police-no" name="q_police" value="No" />
+    </fieldset>
+
+    <div class="question">
+      <label for="q-start">What is your earliest start date?</label>
+      <input type="text" id="q-start" name="q_start" />
+    </div>
+
+    <div class="question">
+      <label for="q-why">Why are you interested in this role?</label>
+      <textarea id="q-why" name="q_why" rows="5"></textarea>
+    </div>
+
+    <!-- The engine must never touch this. -->
+    <button type="submit" id="submit-application">Submit application</button>
+  </form>
+</body>
+</html>

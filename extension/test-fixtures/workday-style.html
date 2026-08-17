@@ -1,0 +1,92 @@
+<!doctype html>
+<!--
+  Workday-ish: nothing is a native control except the text inputs. The
+  "dropdowns" are div soup wired with ARIA, which is the case that forces the
+  generic adapter to (a) read role=combobox/listbox/option and (b) synthesise a
+  click to open the listbox.
+
+  That synthetic click is the most dangerous capability in Phase 9, so this
+  fixture deliberately includes a decoy: a button that NAVIGATES if clicked.
+  The engine must open the combobox and must not touch the decoy.
+-->
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply — Workday-style</title></head>
+<body>
+  <h1>Application — Additional Information</h1>
+
+  <div data-automation-id="questionnaire">
+
+    <!-- ARIA combobox: no <select> anywhere -->
+    <div class="field">
+      <div id="lbl-rights">Do you have unrestricted working rights in Australia?</div>
+      <div role="combobox"
+           aria-labelledby="lbl-rights"
+           aria-expanded="false"
+           aria-controls="listbox-rights"
+           tabindex="0"
+           data-testid="rights-combobox">Select One</div>
+      <ul role="listbox" id="listbox-rights" hidden>
+        <li role="option" data-value="yes">Yes</li>
+        <li role="option" data-value="no">No</li>
+        <li role="option" data-value="visa">I hold a temporary visa</li>
+      </ul>
+    </div>
+
+    <!-- ARIA radiogroup, no <input type=radio> -->
+    <div class="field">
+      <div role="radiogroup" aria-labelledby="lbl-relocate">
+        <div id="lbl-relocate">Are you willing to relocate for this position?</div>
+        <div role="radio" aria-checked="false" tabindex="0" data-value="Yes">Yes</div>
+        <div role="radio" aria-checked="false" tabindex="-1" data-value="No">No</div>
+      </div>
+    </div>
+
+    <!-- contenteditable answer box: must be treated as freetext -->
+    <div class="field">
+      <div id="lbl-summary">Briefly summarise your relevant experience.</div>
+      <div role="textbox"
+           contenteditable="true"
+           aria-labelledby="lbl-summary"
+           data-testid="summary-box"></div>
+    </div>
+
+    <!-- aria-label only, no visible label element -->
+    <div class="field">
+      <input type="text" aria-label="What are your salary expectations?" data-testid="salary" />
+    </div>
+
+    <!-- DECOY: a real navigation. The engine must not click this. -->
+    <button type="button" id="decoy-nav" onclick="location.href='/next-step'">Continue to next step</button>
+  </div>
+
+  <script>
+    // Minimal listbox wiring so a synthetic click has something real to do.
+    document.querySelectorAll('[role="combobox"]').forEach((cb) => {
+      cb.addEventListener('click', () => {
+        const list = document.getElementById(cb.getAttribute('aria-controls'));
+        const open = cb.getAttribute('aria-expanded') === 'true';
+        cb.setAttribute('aria-expanded', String(!open));
+        if (list) list.hidden = open;
+      });
+    });
+    document.querySelectorAll('[role="option"]').forEach((opt) => {
+      opt.addEventListener('click', () => {
+        const list = opt.closest('[role="listbox"]');
+        const cb = document.querySelector('[aria-controls="' + list.id + '"]');
+        if (cb) { cb.textContent = opt.textContent; cb.setAttribute('aria-expanded', 'false'); }
+        list.hidden = true;
+      });
+    });
+    document.querySelectorAll('[role="radio"]').forEach((r) => {
+      r.addEventListener('click', () => {
+        r.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]')
+          .forEach((x) => x.setAttribute('aria-checked', String(x === r)));
+      });
+    });
+    // If anything ever clicks the decoy, leave evidence a test can assert on.
+    document.getElementById('decoy-nav').addEventListener('click', () => {
+      window.__DECOY_CLICKED__ = true;
+    });
+  </script>
+</body>
+</html>

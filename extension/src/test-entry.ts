@@ -10,3 +10,5 @@ export { fillBlock, currentValue } from './engine/filler';
 export { matchRule, matchOption, normaliseQuestion } from './shared/matcher';
 export { applyHighlights, clearHighlights, injectStyles, annotateReasons, stateOf } from './engine/highlight';
 export { renderPanel, removePanel } from './panel';
+export { structureOnly, looksSanitised, MAX_FEEDBACK_HTML } from './engine/sanitise';
+export { checkScope, scopeOf, refusalReason, partitionBySafety } from './engine/safety';
