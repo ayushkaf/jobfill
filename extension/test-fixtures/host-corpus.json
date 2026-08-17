@@ -1,0 +1,161 @@
+{
+  "note": "Behavioural pin shared by web/shared/host.mjs and extension/src/shared/host.ts. Generated from the reference implementation, then reviewed. Both sides must agree character for character.",
+  "cases": [
+    {
+      "input": "seek.com.au",
+      "expected": "seek.com.au"
+    },
+    {
+      "input": "www.seek.com.au",
+      "expected": "www.seek.com.au"
+    },
+    {
+      "input": "au.indeed.com",
+      "expected": "au.indeed.com"
+    },
+    {
+      "input": "careers.acme.co.uk",
+      "expected": "careers.acme.co.uk"
+    },
+    {
+      "input": "https://www.seek.com.au/job/123/apply",
+      "expected": "www.seek.com.au"
+    },
+    {
+      "input": "https://seek.com.au",
+      "expected": "seek.com.au"
+    },
+    {
+      "input": "https://SEEK.COM.AU",
+      "expected": "seek.com.au"
+    },
+    {
+      "input": "http://www.seek.com.au",
+      "expected": null
+    },
+    {
+      "input": "ftp://seek.com.au",
+      "expected": null
+    },
+    {
+      "input": "file:///etc/passwd",
+      "expected": null
+    },
+    {
+      "input": "javascript:alert(1)",
+      "expected": null
+    },
+    {
+      "input": "data:text/html,x",
+      "expected": null
+    },
+    {
+      "input": "WWW.Indeed.COM",
+      "expected": "www.indeed.com"
+    },
+    {
+      "input": "au.indeed.com.",
+      "expected": "au.indeed.com"
+    },
+    {
+      "input": "https://au.indeed.com./job/1",
+      "expected": "au.indeed.com"
+    },
+    {
+      "input": "https://jobs.example.com:8443/apply",
+      "expected": "jobs.example.com"
+    },
+    {
+      "input": "https://user:pw@jobs.example.com/x",
+      "expected": "jobs.example.com"
+    },
+    {
+      "input": "https://jobs.example.com/a/b?c=d#e",
+      "expected": "jobs.example.com"
+    },
+    {
+      "input": "https://bücher.example",
+      "expected": "xn--bcher-kva.example"
+    },
+    {
+      "input": "xn--bcher-kva.example",
+      "expected": "xn--bcher-kva.example"
+    },
+    {
+      "input": "127.0.0.1",
+      "expected": null
+    },
+    {
+      "input": "https://127.0.0.1/apply",
+      "expected": null
+    },
+    {
+      "input": "https://[::1]/apply",
+      "expected": null
+    },
+    {
+      "input": "192.168.1.1",
+      "expected": null
+    },
+    {
+      "input": "",
+      "expected": null
+    },
+    {
+      "input": "   ",
+      "expected": null
+    },
+    {
+      "input": "a..b",
+      "expected": null
+    },
+    {
+      "input": "-lead.example",
+      "expected": null
+    },
+    {
+      "input": "trail-.example",
+      "expected": null
+    },
+    {
+      "input": "localhost",
+      "expected": null
+    },
+    {
+      "input": "https://localhost:3000/x",
+      "expected": null
+    },
+    {
+      "input": ".",
+      "expected": null
+    },
+    {
+      "input": "..",
+      "expected": null
+    },
+    {
+      "input": "https://",
+      "expected": null
+    },
+    {
+      "input": "not a host",
+      "expected": null
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+      "expected": null
+    },
+    {
+      "input": "*.myworkdayjobs.com",
+      "expected": null
+    },
+    {
+      "input": "https://*.smartrecruiters.com/*",
+      "expected": null
+    },
+    {
+      "input": "*",
+      "expected": null
+    }
+  ]
+}

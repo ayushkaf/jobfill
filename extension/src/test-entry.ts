@@ -12,3 +12,4 @@ export { applyHighlights, clearHighlights, injectStyles, annotateReasons, stateO
 export { renderPanel, removePanel } from './panel';
 export { structureOnly, looksSanitised, MAX_FEEDBACK_HTML } from './engine/sanitise';
 export { checkScope, scopeOf, refusalReason, partitionBySafety } from './engine/safety';
+export { normaliseHost, permissionPatternFor, isBuiltinHost, BUILTIN_HOSTS } from './shared/host';
