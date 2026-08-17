@@ -30,7 +30,7 @@ criteria and demo it before starting the next.
 | 6 | Production readiness (Docker, SMTP, proxy, health, backups) | **done** |
 | 7 | AI decision engine ("the brain") | **done** |
 | 8 | Admin console | **done** |
-| 9 | Universal site engine | not started |
+| 9 | Universal site engine | **done** |
 
 ---
 
@@ -128,7 +128,7 @@ See `docs/ADDENDUM-2.md` for full detail. Summary:
   `DecisionCache`, learning loop that shrinks AI dependence over time.
 - **8 — Admin console.** ✅ Done. Roles, `AuditLog`, insights dashboard (fill effectiveness, layer
   breakdown, cache hit rate, top unmatched questions), user handling, feature flags.
-- **9 — Universal site engine.** Any job site via `optional_host_permissions` + explicit per-site
+- **9 — Universal site engine.** ✅ Done. Any job site via `optional_host_permissions` + explicit per-site
   user opt-in, generic engine + per-site adapters, detection-only verification pass before first
   real fill.
 

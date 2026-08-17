@@ -33,7 +33,10 @@ picker do the rest.
 | 6 | Docker, SMTP, production hardening | **done** |
 | 7 | AI decision engine (three-layer pipeline) | **done** |
 | 8 | Admin console, audit trail, privacy lens, support view | **done** |
-| 9 | Universal site engine | not started |
+| 9 | Universal site engine (per-site, user-verified) | **done** |
+
+Before deploying, read [docs/EPISTEMICS.md](docs/EPISTEMICS.md) — what is proved, what needs a
+human, and what is unverifiable by design.
 
 Deploying: see [docs/DEPLOY.md](docs/DEPLOY.md) — `docker compose up -d --build` on a clean
 machine, plus nginx + Let's Encrypt, backups, and secret rotation. `JWT_SECRET` is now rotatable
