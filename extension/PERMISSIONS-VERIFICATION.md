@@ -25,6 +25,12 @@ https origin, or use the SEEK built-in for the builtin rows.
 | Q8 | Update the extension (bump version, reload). Does reconcile run and converge? | Yes, via `onInstalled`. No duplicate injection on SEEK. | | | |
 | Q9 | Enable a site, then disable it. Confirm no `jf:site:<host>` remains in `chrome.scripting.getRegisteredContentScripts()`. | Empty. | | | |
 | Q10 | With a site enabled but NOT confirmed, does any network request carry page content? | No. DevTools → Network, filter on the JobFill API origin: no `/decide`, `/draft`, or `/applications/log`. | | | |
+| Q11 | On a newly enabled site, does the first pass OUTLINE questions without filling any? | Yes — orange outlines, every field empty, panel offers Confirm / Report wrong. | | | |
+| Q12 | Press Confirm. Does a second pass then fill normally? | Yes. `verifiedAt` is set server-side; reload and saved answers appear. | | | |
+| Q13 | Disable then re-enable the same site. Is it unconfirmed again? | Yes — `verifiedAt` is cleared on re-enable, so this is not a one-click way to skip the first run. | | | |
+| Q14 | Press Report wrong. Inspect the request body in DevTools. | Structure only: tags, classes, labels. No typed values, no `value=`, no `placeholder=`. | | | |
+| Q15 | While unconfirmed, does the panel explain WHY nothing was filled? | Yes — "Confirm this site before JobFill fills anything", not a silent empty pass. | | | |
+| Q16 | Ban the host from the admin console while a tab is open. Does the next pass stop? | Yes, on the next gate call — the server refuses and the script unregisters. | | | |
 
 ## What IS proved mechanically, and where
 

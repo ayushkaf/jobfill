@@ -108,6 +108,9 @@ export interface ActiveProfileResponse {
 
 /** Messages the content script and options page send to the service worker. */
 export type BgRequest =
+  /** Ask the service worker what this origin may do. The SW derives the host
+   *  from sender.origin — the content script never supplies one. */
+  | { type: 'siteGate' }
   | { type: 'getProfile' }
   | { type: 'testConnection'; baseUrl: string; token: string }
   | { type: 'learn'; question: string; answer: string }

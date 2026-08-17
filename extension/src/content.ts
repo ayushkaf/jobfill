@@ -2,6 +2,7 @@ import { findQuestionBlocks, getJobContext, isApplyPage, SITE } from './adapters
 import { decideRemaining, runFill, summarise } from './engine/run';
 import { annotateReasons, applyHighlights, clearHighlights, injectStyles } from './engine/highlight';
 import { renderPanel } from './panel';
+import { gateSend, planPass, type SiteMode } from './engine/detect';
 import type {
   ActiveProfileResponse,
   BgRequest,
@@ -41,15 +42,37 @@ async function fill(): Promise<void> {
   clearHighlights(document);
   aiDisabledNotice = null;
 
+  // THE GATE, before any page read that could leave the browser. The service
+  // worker derives the host from sender.origin; this script never supplies it.
+  const gate = await send<{ mode: SiteMode }>({ type: 'siteGate' });
+  const mode: SiteMode = gate.ok ? gate.data.mode : 'off';
+  const plan = planPass(mode);
+  if (!plan.discover) return;
+
+  // Every outbound message from here on goes through the gated sender, so a
+  // transmitting call cannot be added later without tripping the refusal.
+  const gated = gateSend(plan, send as never);
+
   const job = getJobContext(document);
 
   // ---- Layer 1: exact saved answers. Instant, free, always trusted. -------
   const blocks = findQuestionBlocks(document);
-  let outcomes = runFill(blocks, profile.rules);
+  // In detect mode the blocks are discovered and outlined, but no answer is
+  // written — runFill is simply not called.
+  let outcomes: FillOutcome[] = plan.fill
+    ? runFill(blocks, profile.rules)
+    : blocks.map((block) => ({
+        block,
+        status: 'needs-you' as const,
+        answer: null,
+        ruleId: null,
+        source: null,
+        reason: 'Confirm this site before JobFill fills anything.',
+      }));
   let usage: DecideResponse['usage'] | null = null;
 
   // ---- Layer 2: ONE batched call for everything Layer 1 could not do. ----
-  if (profile.capabilities.aiDrafting) {
+  if (plan.transmit && profile.capabilities.aiDrafting) {
     const decided = await decideRemaining(outcomes, async (questions) => {
       const res = await send<DecideResponse>({
         type: 'decide',
@@ -81,6 +104,7 @@ async function fill(): Promise<void> {
   applyHighlights(outcomes);
   annotateReasons(outcomes);
 
+  void gated;
   renderPanel(document, outcomes, profile, aiDisabledNotice, {
     onRefill: () => void fill(),
 

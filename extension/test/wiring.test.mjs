@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const ext = join(here, '..');
 const src = join(ext, 'src');
+const src_ = src;
 
 /**
  * WIRING TESTS — the antidote to test theatre.
@@ -202,5 +203,30 @@ describe('the content script cannot acquire or extend its own reach', () => {
     assert.ok(!m.permissions.includes('tabs'), 'tabs would add a scary install-time warning');
     assert.ok(!m.web_accessible_resources, 'would make JobFill fingerprintable by every page');
     assert.ok(!m.externally_connectable, 'would let an XSS on the dashboard drive the worker');
+  });
+});
+
+describe('the detection-only gate is on the live path, not beside it', () => {
+  test('content.ts reaches engine/detect.ts', () => {
+    const hit = [...contentGraph].some((f) => f.endsWith(join('engine', 'detect.ts')));
+    assert.ok(hit, 'engine/detect.ts is not reachable from content.ts — the gate is dead code');
+  });
+
+  test('the gate is the FIRST thing a pass does', () => {
+    // Any document read before it could be transmitted by a later call, and
+    // "we only read it, we did not send it" is not a defence once the code has
+    // already scraped a page nobody consented to.
+    const src = readFileSync(join(src_, 'content.ts'), 'utf8');
+    const gateAt = src.indexOf("type: 'siteGate'");
+    const scrapeAt = src.indexOf('scrapeJobDescription(document)');
+    const jobAt = src.indexOf('getJobContext(document)');
+    assert.ok(gateAt > 0, 'no siteGate call in content.ts');
+    assert.ok(gateAt < jobAt, 'the page is read before the gate is consulted');
+    assert.ok(gateAt < scrapeAt, 'the job description is scraped before the gate');
+  });
+
+  test('the built bundle carries the gate', () => {
+    const code = readFileSync(join(ext, 'dist', 'content.js'), 'utf8');
+    assert.match(code, /siteGate/, 'the shipped content script does not consult the gate');
   });
 });

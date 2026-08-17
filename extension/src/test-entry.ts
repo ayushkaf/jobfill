@@ -18,3 +18,4 @@ export { rootOf, labelFor, ariaLabelledBy, resolveQuestionText, optionLabelFor, 
 export { findQuestionBlocksGeneric, DEFAULT_BUDGET } from './adapters/generic';
 export { selectAdapter } from './adapters/index';
 export { discover } from './adapters/generic';
+export { planPass, gateSend, carriesPageContent } from './engine/detect';
