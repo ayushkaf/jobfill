@@ -1,4 +1,4 @@
-import { findQuestionBlocks, getJobContext, isApplyPage, SITE } from './seek-adapter';
+import { findQuestionBlocks, getJobContext, isApplyPage, SITE } from './adapters/seek';
 import { decideRemaining, runFill, summarise } from './engine/run';
 import { annotateReasons, applyHighlights, clearHighlights, injectStyles } from './engine/highlight';
 import { renderPanel } from './panel';

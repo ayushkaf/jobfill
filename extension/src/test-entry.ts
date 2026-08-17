@@ -4,7 +4,7 @@
  *
  * Nothing here is shipped in the extension bundles.
  */
-export { findQuestionBlocks, findResumeStep, findSubmitControl, getJobContext, isApplyPage, SITE } from './seek-adapter';
+export { findQuestionBlocks, findResumeStep, findSubmitControl, getJobContext, isApplyPage, SITE } from './adapters/seek';
 export { runFill, summarise, draftOpenTextAnswers, decideRemaining } from './engine/run';
 export { fillBlock, currentValue } from './engine/filler';
 export { matchRule, matchOption, normaliseQuestion } from './shared/matcher';

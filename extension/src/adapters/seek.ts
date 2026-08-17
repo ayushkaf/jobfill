@@ -1,4 +1,4 @@
-import type { QuestionBlock, QuestionKind } from './shared/types';
+import type { QuestionBlock, QuestionKind } from '../shared/types';
 
 /**
  * Everything JobFill assumes about SEEK's markup lives in this file.
