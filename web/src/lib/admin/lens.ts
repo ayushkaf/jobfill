@@ -35,6 +35,37 @@ import { auditAppend, AUDIT_ACTIONS, type AuditActor } from '@/lib/admin/audit';
 export type Tier = 'DEFAULT' | 'SUPPORT' | 'NEVER';
 
 export const TIERS: Record<string, Record<string, Tier>> = Object.freeze({
+  /**
+   * host is SUPPORT, not DEFAULT. "Which sites has this named person enabled
+   * JobFill on?" is the same disclosure TIERS already prices for
+   * ApplicationLog.siteDomain — a list of employers someone is applying to.
+   */
+  EnabledSite: {
+    id: 'DEFAULT', userId: 'DEFAULT', status: 'DEFAULT', verifiedAt: 'DEFAULT',
+    verifiedEngine: 'DEFAULT', disabledAt: 'DEFAULT', feedbackDayKey: 'DEFAULT',
+    feedbackDayCount: 'DEFAULT', createdAt: 'DEFAULT', updatedAt: 'DEFAULT',
+    host: 'SUPPORT',
+  },
+  /** Admin-authored operator data. No user content, no user identity. */
+  SiteAdapterConfig: {
+    host: 'DEFAULT', status: 'DEFAULT', overrides: 'DEFAULT', version: 'DEFAULT',
+    verifiedUserCount: 'DEFAULT', promotedAt: 'DEFAULT', promotedByEmail: 'DEFAULT',
+    disabledReason: 'DEFAULT', disabledByEmail: 'DEFAULT',
+    createdAt: 'DEFAULT', updatedAt: 'DEFAULT',
+  },
+  /**
+   * reporterUserId is NEVER. The queue is structural and must stay useful, but
+   * "who reported this page" links a named person to a specific employer's
+   * application form, which is the EnabledSite.host disclosure by another
+   * route. Genuinely enforced now that A2 widened the scan to lib/admin/.
+   */
+  AdapterFeedback: {
+    id: 'DEFAULT', host: 'DEFAULT', kind: 'DEFAULT', skeleton: 'DEFAULT',
+    skeletonHash: 'DEFAULT', sanitiserFlags: 'DEFAULT', quarantined: 'DEFAULT',
+    occurrences: 'DEFAULT', status: 'DEFAULT', firstSeenAt: 'DEFAULT',
+    lastSeenAt: 'DEFAULT',
+    reporterUserId: 'NEVER',
+  },
   User: {
     id: 'DEFAULT', email: 'DEFAULT', role: 'DEFAULT', emailVerifiedAt: 'DEFAULT',
     disabledAt: 'DEFAULT', disabledReason: 'DEFAULT', disabledByUserId: 'DEFAULT',

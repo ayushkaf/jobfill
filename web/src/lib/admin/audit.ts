@@ -44,6 +44,15 @@ export const AUDIT_ACTIONS = {
   ANNOUNCEMENT_CHANGED: 'announcement.changed',
   // integrity
   AUDIT_RESEALED: 'audit.resealed',
+  // sites
+  SITE_PROMOTED: 'site.promoted',
+  SITE_DEMOTED: 'site.demoted',
+  SITE_BANNED: 'site.banned',
+  SITE_UNBANNED: 'site.unbanned',
+  SITE_CONFIG_EDITED: 'site.config_edited',
+  SITE_FEEDBACK_VIEWED: 'site.feedback_viewed',
+  SITE_FEEDBACK_ACTIONED: 'site.feedback_actioned',
+  SITE_FEEDBACK_DISMISSED: 'site.feedback_dismissed',
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];
@@ -65,7 +74,7 @@ export type AuditActor = {
 export type AuditEntry = {
   actor: AuditActor;
   action: AuditAction;
-  targetType: 'user' | 'token' | 'config' | 'grant' | 'search' | 'system' | 'auditLog';
+  targetType: 'user' | 'token' | 'config' | 'grant' | 'search' | 'system' | 'auditLog' | 'site';
   targetId?: string | null;
   /** A stable, non-content label — an email or an id, never profile free text. */
   targetLabel?: string | null;

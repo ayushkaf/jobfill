@@ -237,6 +237,9 @@ describe('privacy boundary', () => {
       '/lib/admin/roles.ts',
       '/lib/admin/aggregates.ts',
       '/lib/sites/policy.ts',
+      '/lib/sites/service.ts',
+      '/lib/sites/skeleton.ts',
+      '/lib/sites/schema.ts',
       '/api/admin/actions/route.ts',
     ]) {
       assert.ok(

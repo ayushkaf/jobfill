@@ -44,7 +44,8 @@ export type SupportFieldGroup =
   | 'answerRule.content'
   | 'decision.content'
   | 'document.naming'
-  | 'application.job';
+  | 'application.job'
+  | 'site.enabled';
 
 export const SUPPORT_FIELD_GROUPS: readonly SupportFieldGroup[] = Object.freeze([
   'profile.freetext',
@@ -52,6 +53,7 @@ export const SUPPORT_FIELD_GROUPS: readonly SupportFieldGroup[] = Object.freeze(
   'decision.content',
   'document.naming',
   'application.job',
+  'site.enabled',
 ]);
 
 /** Allow-listed reasons. A category, never free text — free text invites content. */
@@ -132,6 +134,13 @@ const GROUP_SELECT = Object.freeze({
     kind: true,
     filename: true,
     sizeBytes: true,
+    createdAt: true,
+  }),
+  'site.enabled': Object.freeze({
+    id: true,
+    host: true,
+    status: true,
+    verifiedAt: true,
     createdAt: true,
   }),
   'application.job': Object.freeze({
@@ -288,6 +297,16 @@ export async function readDocumentNaming(lens: SupportLens<'document.naming'>) {
     where: { profile: { userId: lens.subjectUserId } },
     select: GROUP_SELECT['document.naming'],
     orderBy: { createdAt: 'desc' },
+  });
+}
+
+/** Which sites this user enabled. SUPPORT-tier: it is a list of employers. */
+export async function readEnabledSites(lens: SupportLens<'site.enabled'>) {
+  return prisma.enabledSite.findMany({
+    where: { userId: lens.subjectUserId },
+    select: GROUP_SELECT['site.enabled'],
+    orderBy: { createdAt: 'desc' },
+    take: 200,
   });
 }
 
