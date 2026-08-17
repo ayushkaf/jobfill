@@ -38,17 +38,44 @@ model User {
   /// read — force-logout without paying for a session table.
   sessionEpoch Int @default(1)
 
+  /// Who disabled the account and why. Admin-authored, so it is operator data
+  /// rather than user content. Plain String, deliberately not a relation: a
+  /// self-referential FK would let removing one admin mutate other users' rows.
+  disabledReason   String?
+  disabledByUserId String?
+
+  /// Watermark for the dismissible announcement banner.
+  announcementSeenVersion Int @default(0)
+
+  /// Throttled activity stamp (written only when the stored value is >15 min
+  /// old). Powers "active users (7d)" without a write on every request.
+  lastSeenAt DateTime?
+
+  /// Presence-of-key derived at WRITE time, so no admin query ever needs to
+  /// SELECT anthropicKeyEnc to render "has AI configured".
+  anthropicKeySetAt DateTime?
+
+  /// Counts toward the k-anonymity floor. An account an observer can create on
+  /// demand must never be able to raise the anonymity floor, so this is
+  /// recomputed by the sweeper and requires age plus real usage.
+  statsEligible Boolean @default(false)
+
   // Anthropic key for AI drafting (Phase 5). Encrypted at rest with ENCRYPTION_KEY.
   anthropicKeyEnc String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  otpCodes  OtpCode[]
-  profiles  Profile[]
-  apiTokens ApiToken[]
+  otpCodes    OtpCode[]
+  profiles    Profile[]
+  apiTokens   ApiToken[]
+  aiUsage     AiUsageDaily[]
+  errorEvents ErrorEvent[]
 
   @@index([createdAt])
+  @@index([role, disabledAt])
+  @@index([lastSeenAt])
+  @@index([statsEligible])
 }
 
 /// One-time codes for signup / login / password reset.
@@ -62,6 +89,12 @@ model OtpCode {
   /// "signup" | "login" | "reset"
   purpose  String
 
+  /// Binds this code to the browser challenge that requested it: the pending
+  /// JWT carries the same value and consumeOtp() requires the match. Without
+  /// it, a code issued for one challenge is redeemable by any holder of any
+  /// pending cookie for that user. Nullable so pre-Phase-8 rows stay valid.
+  challengeId String?
+
   expiresAt  DateTime
   consumedAt DateTime?
   attempts   Int       @default(0)
@@ -69,6 +102,7 @@ model OtpCode {
   createdAt DateTime @default(now())
 
   @@index([userId, purpose, createdAt])
+  @@index([challengeId])
   @@index([expiresAt])
 }
 
@@ -99,7 +133,15 @@ model Profile {
   skills      String?
   aiNotes     String?
   /// A paragraph the user actually wrote, so AI-drafted prose sounds like them.
+  /// NEVER-tier: no admin code path may select this column.
   writingSample String?
+
+  /// Derived at write time so the console can say "has a writing sample"
+  /// without the NEVER-tier column ever entering an admin query. Reported
+  /// BANDED, never as an exact count — an exact length confirms a guess at the
+  /// text and reveals edits.
+  writingSampleChars Int       @default(0)
+  writingSampleSetAt DateTime?
 
   /// Generation stamp for the Phase 7 DecisionCache. Incremented in the same
   /// transaction as ANY Profile field update and ANY AnswerRule create/update/
@@ -179,6 +221,7 @@ model DecisionCache {
   @@unique([profileId, questionHash, optionsHash])
   @@index([profileId, contextVersion])
   @@index([expiresAt])
+  @@index([createdAt])
 }
 
 model Document {
@@ -194,6 +237,11 @@ model Document {
   mimeType    String
   sizeBytes   Int
   isDefault   Boolean @default(false)
+
+  /// Stamped by the integrity sweep when storagePath no longer resolves.
+  /// Answers "is the file still there?" without any admin path holding a
+  /// filesystem capability or seeing storagePath.
+  fileMissingAt DateTime?
 
   createdAt DateTime @default(now())
 
@@ -252,9 +300,27 @@ model ApplicationLog {
   cacheCreationTokens Int @default(0)
   estimatedCostMicros Int @default(0)
 
+  /// Denormalised from Profile.userId. Required for the per-cell k-fold and
+  /// for statsEligible. May be COMPUTED inside the aggregate layer; may never
+  /// be RETURNED alongside siteDomain / site / jobTitle / jobUrl.
+  userId String?
+
+  /// Lowercased host derived server-side from jobUrl. The ONLY site identifier
+  /// an aggregate may group by — `site` as sent by the extension is
+  /// unvalidated free text and stays SUPPORT-tier.
+  siteDomain String?
+
+  /// Report-timezone calendar day, "YYYY-MM-DD". Every time-window filter uses
+  /// this rather than createdAt: it is indexed, portable across both engines,
+  /// and honours the configured report timezone.
+  dayKey String?
+
   createdAt DateTime @default(now())
 
   @@index([profileId, createdAt])
+  @@index([userId, dayKey])
+  @@index([dayKey])
+  @@index([siteDomain, dayKey])
 }
 
 /// Long-lived bearer token used by the browser extension.
@@ -272,4 +338,290 @@ model ApiToken {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+// ===========================================================================
+// Phase 8 — admin console
+// ===========================================================================
+
+/// Global configuration AND the lock target for every role/enablement change.
+/// Exactly one row, id "singleton" — the fixed primary key IS the constraint.
+///
+/// Typed columns rather than a key/value table: defaults live in the schema,
+/// reading every flag is one primary-key lookup, and adding a flag is a
+/// reviewed migration instead of an untracked row insert.
+model AppConfig {
+  id String @id @default("singleton")
+
+  /// Global AI kill switch. Enforced server-side inside /api/ext/ai/decide and
+  /// /api/ext/ai/draft, so flipping it takes effect on the NEXT attempt rather
+  /// than whenever an extension happens to refresh its cached profile.
+  aiEnabled        Boolean @default(true)
+  registrationOpen Boolean @default(true)
+
+  /// Operational notice. Deliberately NOT dismissible: an outage banner you can
+  /// dismiss is one nobody reads.
+  maintenanceBanner String?
+
+  /// Dismissible announcement. Editing the body bumps the version, which
+  /// re-shows it to everyone whose watermark is behind.
+  announcementBody    String?
+  announcementVersion Int     @default(0)
+
+  /// Bumped on any flag write so cached readers can notice cheaply.
+  flagsVersion Int @default(0)
+
+  /// Lock target. Every transaction that can change a role or an enablement
+  /// state updates this row first, which serialises them and makes the
+  /// at-least-one-admin invariant impossible to race.
+  roleMutex Int @default(0)
+
+  /// Timezone the dayKey buckets are computed in.
+  dayKeyTz String @default("UTC")
+
+  lastSweepAt DateTime?
+  updatedAt   DateTime @updatedAt
+}
+
+/// Append-only record of every admin action.
+///
+/// Immutable BY CONSTRUCTION at four layers: one module is the only writer, the
+/// exported Prisma client rejects update/delete on this model, a database
+/// trigger blocks them at the engine, and a test fails the build on any
+/// auditLog.update / delete / upsert call site anywhere in the repo.
+///
+/// There is deliberately no retention sweep for this table. Append-only means
+/// append-only; the sweeper does not know it exists.
+model AuditLog {
+  id String @id @default(cuid())
+
+  /// Denormalised actor identity, kept as plain columns rather than a relation
+  /// so the record survives the actor account being deleted. An audit trail
+  /// that disappears along with its subject is not an audit trail.
+  actorUserId String?
+  actorEmail  String
+  actorRole   String
+
+  action      String
+  targetType  String
+  targetId    String?
+  targetLabel String?
+
+  /// Set when the action happened inside an open support grant.
+  supportGrantId String?
+
+  /// JSON blob of action-specific detail. Never user content.
+  metadata String?
+
+  ip        String?
+  userAgent String?
+
+  /// HMAC over the row material fields, keyed outside the database, so a row
+  /// mutated by someone with direct DB access still fails verification.
+  seal String
+
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([targetType, targetId, createdAt])
+  @@index([action, createdAt])
+}
+
+/// An open, reasoned, time-boxed, audit-logged permission to read one user's
+/// SUPPORT-tier content. Reading such a field requires a capability value that
+/// cannot be constructed without one of these.
+model SupportGrant {
+  id String @id @default(cuid())
+
+  adminUserId String
+  adminEmail  String
+
+  subjectUserId String
+  subjectEmail  String
+
+  /// Why. An allow-listed category, not free text.
+  category String
+  /// Ticket or thread reference.
+  reference String?
+  /// Operator-authored note. Never user content.
+  privateNote String?
+
+  expiresAt DateTime
+  revokedAt DateTime?
+  closedBy  String?
+
+  readCount Int @default(0)
+
+  /// The subject is told their data was accessed.
+  notifiedAt     DateTime?
+  notifyFailedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([subjectUserId, createdAt])
+  @@index([adminUserId, createdAt])
+  @@index([expiresAt])
+}
+
+/// Per-user, per-day AI spend. Pre-aggregated so the dashboard never scans
+/// ApplicationLog for cost figures.
+model AiUsageDaily {
+  id String @id @default(cuid())
+
+  dayKey String
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  calls              Int @default(0)
+  cacheHitQuestions  Int @default(0)
+  cacheMissQuestions Int @default(0)
+
+  inputTokens         Int @default(0)
+  outputTokens        Int @default(0)
+  cacheReadTokens     Int @default(0)
+  cacheCreationTokens Int @default(0)
+  estimatedCostMicros Int @default(0)
+
+  parseRetries      Int @default(0)
+  parseFailures     Int @default(0)
+  degradedDecisions Int @default(0)
+
+  updatedAt DateTime @updatedAt
+
+  @@unique([dayKey, userId])
+  @@index([dayKey])
+}
+
+/// THE GOLDMINE. Global, cross-user, content-free by construction: no userId,
+/// no profileId, no jobUrl, no site, no answer. A row is a question EMPLOYERS
+/// ask — never anything a user wrote. Nothing here can be filtered down to one
+/// person because nothing here records a person.
+///
+/// Deliberately NOT built from DecisionCache: that table holds only the
+/// choice/select questions the AI successfully decided, excluding every
+/// freetext question and everything that fell straight to Layer 3 — which is
+/// precisely the unmatched set this panel exists to surface. Its rows also
+/// carry profileId and expire on a 90/14/7-day ladder, so counts would decay.
+model QuestionStat {
+  id String @id @default(cuid())
+
+  /// sha256(normaliseForCache(redacted text)).
+  questionHash String @unique
+
+  /// Normalised, REDACTED text, capped at 300 chars. NULL when quarantined, so
+  /// the rows most likely to contain a name, employer or suburb do not store
+  /// their text at all — exclusion is a property of the row, not a WHERE clause
+  /// someone can forget. Written once on create; first writer wins.
+  text String?
+
+  /// "choice" | "select" | "freetext" | "other"
+  kind String @default("other")
+
+  occurrences Int @default(0)
+  layer2Count Int @default(0)
+  /// Reached Layer 3 — the human typed it. The strongest product signal.
+  layer3Count Int @default(0)
+
+  /// Distinct STATS-ELIGIBLE USERS, never profiles: profiles are free and
+  /// unlimited by design, so counting them would let one sockpuppet with five
+  /// personas clear any anonymity floor alone.
+  distinctUsers Int @default(0)
+
+  /// The redactor tripped, or a heuristic fired. Never displayed at any k.
+  quarantined Boolean @default(false)
+
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@index([quarantined, distinctUsers, occurrences])
+  @@index([lastSeenAt])
+}
+
+/// Transient linkage used ONLY to count distinct users for QuestionStat.
+/// No admin route reads it; no service method beyond record-and-burn.
+///
+/// The linkage is burned the moment a question crosses k, so the only rows
+/// that persist are for BELOW-k questions — the rare, identifying ones. A long
+/// retention would therefore hold linkage longest for exactly the most
+/// sensitive question set, which is why it is short.
+model QuestionSeen {
+  questionHash String
+  /// HMAC(salt, userId + questionHash). Salted PER QUESTION, so two rows for
+  /// one user cannot be joined into a per-user question list even by someone
+  /// holding the whole database.
+  userToken String
+
+  firstSeenAt DateTime @default(now())
+
+  @@id([questionHash, userToken])
+  @@index([firstSeenAt])
+}
+
+/// Coalesced error counters. One row per (day, user, kind, code, siteDomain):
+/// a page failing 500 times is ONE row with count = 500.
+///
+/// EVERY column is an enum-validated string, an integer, or a timestamp. There
+/// is no free-text column, and a test asserts that as an invariant — otherwise
+/// this endpoint becomes an exfiltration channel for scraped page content.
+model ErrorEvent {
+  id String @id @default(cuid())
+
+  /// "server" | "extension"
+  source String
+  /// "decide_parse" | "decide_api" | "fill_failure" | "adapter_failure" | "client_network"
+  kind String
+  /// Allow-listed machine code; anything unrecognised is stored as "unknown".
+  code String
+
+  /// Narrowed server-side against a CLOSED constant, so no attacker-chosen
+  /// bytes reach this column.
+  siteDomain String @default("other")
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  /// userId or the literal "server". NULLs are distinct in unique indexes on
+  /// both engines, so a nullable userId in the composite would stop server rows
+  /// coalescing.
+  userKey String
+
+  /// Monotonic build number from the manifest, not a version string.
+  extBuild Int?
+
+  count Int @default(1)
+
+  dayKey      String
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@unique([dayKey, userKey, kind, code, siteDomain])
+  @@index([dayKey, kind])
+  @@index([lastSeenAt])
+  @@index([siteDomain, dayKey])
+}
+
+/// Throttle for notification mail that is NOT an OTP.
+///
+/// The OTP throttle counts OtpCode rows, which is the right key for codes but
+/// useless for the account-already-exists notice: that path issues no code, so
+/// before this table it was an unthrottled mail cannon — anyone could POST
+/// /register with a victim address repeatedly and generate unlimited mail.
+///
+/// Keyed by an HMAC of the address rather than the address itself, so the table
+/// does not become a list of everyone who has ever been probed. Deliberately
+/// separate from the OtpCode counter: spamming this must never consume the
+/// victim's own ability to receive a login code.
+model MailThrottle {
+  id String @id @default(cuid())
+
+  /// HMAC(pepper, lowercased email).
+  emailHash String
+  /// "account-exists"
+  kind String
+
+  createdAt DateTime @default(now())
+
+  @@index([emailHash, kind, createdAt])
+  @@index([createdAt])
 }

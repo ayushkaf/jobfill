@@ -16,7 +16,11 @@
     "db:deploy": "node scripts/set-db-provider.mjs && prisma migrate deploy",
     "db:studio": "node scripts/set-db-provider.mjs && prisma studio",
     "db:generate": "node scripts/set-db-provider.mjs && prisma generate",
-    "ai:report": "node scripts/ai-cache-report.mjs"
+    "ai:report": "node scripts/ai-cache-report.mjs",
+    "seed:admin": "node scripts/seed-admin.mjs",
+    "test": "node test/build-test-bundle.mjs && node --test test/*.test.mjs",
+    "db:invariants": "node scripts/db-invariants.mjs",
+    "db:sweep": "node scripts/sweep.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

@@ -51,6 +51,19 @@ export async function revokeToken(userId: string, tokenId: string): Promise<bool
 export type ExtIdentity = { userId: string; tokenId: string };
 
 /**
+ * Three-state result, not a boolean.
+ *
+ * A disabled account must be told apart from a bad token: a bad token is 401
+ * ("who are you?"), a disabled account is 403 ("I know who you are, and no").
+ * Collapsing them would make a disabled user's extension look like a pairing
+ * problem and send them to regenerate a token that will never work.
+ */
+export type ExtAuth =
+  | { kind: 'ok'; identity: ExtIdentity }
+  | { kind: 'invalid' }
+  | { kind: 'disabled' };
+
+/**
  * Resolve a `Authorization: Bearer <token>` header to a user.
  * Returns null for anything invalid, revoked, or malformed.
  */
@@ -75,4 +88,39 @@ export async function authenticateExt(req: Request): Promise<ExtIdentity | null>
     .catch(() => {});
 
   return { userId: record.userId, tokenId: record.id };
+}
+
+/**
+ * As authenticateExt, but distinguishes a disabled account.
+ *
+ * The disabled check happens HERE, on every token lookup, which is what makes
+ * disabling take effect on the account's next request rather than whenever its
+ * token happens to expire.
+ */
+export async function authenticateExtDetailed(req: Request): Promise<ExtAuth> {
+  const header = req.headers.get('authorization') ?? '';
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  if (!match?.[1]) return { kind: 'invalid' };
+
+  const presented = match[1].trim();
+  if (!presented.startsWith(PREFIX)) return { kind: 'invalid' };
+
+  const record = await prisma.apiToken.findUnique({
+    where: { tokenHash: hashToken(presented) },
+    select: {
+      id: true,
+      userId: true,
+      revokedAt: true,
+      user: { select: { disabledAt: true } },
+    },
+  });
+
+  if (!record || record.revokedAt) return { kind: 'invalid' };
+  if (record.user.disabledAt) return { kind: 'disabled' };
+
+  void prisma.apiToken
+    .update({ where: { id: record.id }, data: { lastUsedAt: new Date() } })
+    .catch(() => {});
+
+  return { kind: 'ok', identity: { userId: record.userId, tokenId: record.id } };
 }

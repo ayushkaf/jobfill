@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { fail, ok, readJson, serverError } from '@/lib/http';
 import { hashPassword } from '@/lib/auth/password';
 import { checkSendRate, issueOtp } from '@/lib/auth/otp';
+import { claimMailSlot } from '@/lib/auth/mail-throttle';
 import { startPending } from '@/lib/auth/session';
 import { sendAccountExistsEmail, sendOtpEmail } from '@/lib/mailer';
 import { registerSchema } from '@/lib/validation/auth';
@@ -32,7 +33,14 @@ export async function POST(req: Request) {
     // Branch 1 — already a verified account. Say nothing here; tell the real
     // owner by email and let them log in.
     if (existing?.emailVerifiedAt) {
-      await sendAccountExistsEmail(email);
+      // Throttled per address, separately from the OTP budget. Without this
+      // the branch is a mail cannon: unlimited notices to any registered
+      // address from an unauthenticated caller. Counting it against OtpCode
+      // instead would be worse — it would let an attacker starve the victim of
+      // their own login codes.
+      if (await claimMailSlot(email, 'account-exists')) {
+        await sendAccountExistsEmail(email);
+      }
 
       // The pending cookie here is a DECOY, bound to an id that does not exist.
       //

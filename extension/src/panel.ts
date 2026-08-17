@@ -90,6 +90,8 @@ export function renderPanel(
   doc: Document,
   outcomes: FillOutcome[],
   profile: ActiveProfileResponse,
+  /** Set when the operator has switched AI answering off globally. */
+  aiDisabledNotice: string | null,
   callbacks: PanelCallbacks,
 ): void {
   removePanel(doc);
@@ -139,6 +141,16 @@ export function renderPanel(
     stats.append(stat);
   }
   body.append(el(doc, 'div', undefined, `Profile: ${profile.profile.name}`), stats);
+
+  // A global switch is an operator decision, not a fault. Say it once, plainly,
+  // and keep the saved answers that did fill — never an error dialog.
+  if (aiDisabledNotice) {
+    const note = el(doc, 'div', undefined, aiDisabledNotice);
+    note.style.cssText =
+      'margin-bottom:10px;padding:8px 10px;border:1px solid #2b3240;border-radius:6px;' +
+      'background:#161a22;color:#94a3b8;font-size:12px';
+    body.append(note);
+  }
 
   // --- resume reminder ----------------------------------------------------
   const defaultResume = profile.documents.find((d) => d.kind === 'resume' && d.isDefault);

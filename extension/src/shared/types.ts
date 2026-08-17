@@ -142,7 +142,8 @@ export type BgRequest =
 
 export type BgResponse<T = unknown> =
   | { ok: true; data: T }
-  | { ok: false; error: string };
+  /** `code` is a stable machine-readable reason, e.g. "ai_disabled". */
+  | { ok: false; error: string; code?: string };
 
 export interface Settings {
   baseUrl: string;

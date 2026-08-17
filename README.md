@@ -30,8 +30,25 @@ picker do the rest.
 | 3 | Answer rules + `/api/ext/*` | **done** |
 | 4 | Chrome extension + SEEK fill engine | **done** |
 | 5 | AI drafting | **done** |
-| 6 | Docker, SMTP, production hardening | after phase 7 |
+| 6 | Docker, SMTP, production hardening | next |
 | 7 | AI decision engine (three-layer pipeline) | **done** |
+| 8 | Admin console, audit trail, privacy lens, support view | **done** |
+| 9 | Universal site engine | not started |
+
+Deploying: see [docs/DEPLOY.md](docs/DEPLOY.md). It covers migrations, the first admin, the
+scheduled sweeper, and the one operation that carries a permanent cost — rotating `JWT_SECRET`
+invalidates every existing audit seal.
+
+### The admin console, in one paragraph
+
+`/admin` is an operator console, not a window into accounts. It shows counts, bands, ordinals and
+timestamps; it never renders a user's resume, saved answers, writing sample, or profile free text.
+Reading any of that requires a 15-minute support grant that emails the subject, appears on a
+register every other admin can see, and writes an audit row **before** the read happens. Uploaded
+file contents, `writingSample`, password hashes and encrypted API keys are unreachable under any
+grant — there is no download route, and no admin path can mint a session or password for another
+user. The audit trail is append-only in three independent layers and HMAC-sealed with a key held
+outside the database.
 
 ## Running it locally
 

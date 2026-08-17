@@ -76,6 +76,40 @@ export async function sendAccountExistsEmail(to: string): Promise<void> {
   });
 }
 
+/**
+ * Tell a user that an operator opened a support grant on their account.
+ *
+ * Sent on every grant, not on request and not in a digest. Notification is what
+ * makes an audit trail a control rather than a filing cabinet: the person best
+ * placed to notice an access that should not have happened is the subject of
+ * it. The mail names the category and the window, never what was read — the
+ * grant covers only SUPPORT-tier fields, and repeating them here would put user
+ * content into an inbox we do not control.
+ */
+export async function sendSupportAccessEmail(
+  to: string,
+  info: { category: string; expiresAt: Date },
+): Promise<void> {
+  await mailer().send({
+    to,
+    subject: `${BRAND} — a support operator accessed your account`,
+    text: shell([
+      'A member of our support team opened a time-limited window to look at',
+      'your account, to investigate:',
+      '',
+      `    ${info.category.replace(/-/g, ' ')}`,
+      '',
+      `The window closes at ${info.expiresAt.toISOString()} and is recorded in`,
+      'a permanent audit log.',
+      '',
+      'They cannot see your password, your uploaded files, or your writing',
+      'sample, and they cannot sign in as you or change your data.',
+      '',
+      "If you did not contact support and this seems wrong, reply to this email.",
+    ]),
+  });
+}
+
 export async function sendPasswordChangedEmail(to: string): Promise<void> {
   await mailer().send({
     to,

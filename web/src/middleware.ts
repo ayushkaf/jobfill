@@ -9,7 +9,7 @@ import { NextResponse, type NextRequest } from 'next/server';
  */
 const SESSION_COOKIE = 'jobfill_session';
 
-const PROTECTED = ['/dashboard', '/settings', '/profiles'];
+const PROTECTED = ['/dashboard', '/settings', '/profiles', '/admin'];
 const AUTH_PAGES = ['/login', '/register'];
 
 export function middleware(req: NextRequest) {
@@ -34,5 +34,15 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*', '/settings/:path*', '/profiles/:path*', '/login', '/register'],
+  matcher: [
+    '/dashboard/:path*',
+    '/settings/:path*',
+    '/profiles/:path*',
+    // Cookie-presence only. The ROLE check cannot live here — middleware runs
+    // on the Edge runtime with no database — so every /admin page and route
+    // calls requireAdmin* itself.
+    '/admin/:path*',
+    '/login',
+    '/register',
+  ],
 };

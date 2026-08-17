@@ -4,7 +4,7 @@
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: { 'server-logic': 'test/entry.ts', 'decide': 'test/entry-decide.ts' },
+  entryPoints: { 'server-logic': 'test/entry.ts', 'decide': 'test/entry-decide.ts', 'admin': 'test/entry-admin.ts' },
   bundle: true,
   external: ['@prisma/client', '@anthropic-ai/sdk'],
   format: 'esm',

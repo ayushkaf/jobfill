@@ -37,10 +37,14 @@ function cookieOptions(maxAge: number) {
 // Session (fully authenticated)
 // --------------------------------------------------------------------------
 
-export type SessionClaims = { userId: string; email: string };
+export type SessionClaims = { userId: string; email: string; epoch: number };
 
 async function signSession(claims: SessionClaims): Promise<string> {
-  return new SignJWT({ email: claims.email })
+  // The epoch — not the role — travels in the token. A role claim would be a
+  // copy of an authorisation decision that can be seven days stale; the epoch
+  // is a revocation nonce, which is exactly what a stateless token can carry
+  // safely because it only ever invalidates.
+  return new SignJWT({ email: claims.email, ep: claims.epoch })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.userId)
     .setIssuer(ISSUER)
@@ -52,8 +56,12 @@ async function signSession(claims: SessionClaims): Promise<string> {
 
 /** Issue a fresh session cookie. Called on every successful login, which
  *  rotates the token as required. */
-export async function startSession(claims: SessionClaims): Promise<void> {
-  const jwt = await signSession(claims);
+export async function startSession(claims: Omit<SessionClaims, 'epoch'>): Promise<void> {
+  const { sessionEpoch } = await prisma.user.findUniqueOrThrow({
+    where: { id: claims.userId },
+    select: { sessionEpoch: true },
+  });
+  const jwt = await signSession({ ...claims, epoch: sessionEpoch });
   const jar = await cookies();
   jar.set(SESSION_COOKIE, jwt, cookieOptions(SESSION_TTL_SECONDS));
   jar.delete(PENDING_COOKIE);
@@ -75,8 +83,12 @@ async function readSessionClaims(): Promise<SessionClaims | null> {
       issuer: ISSUER,
       audience: SESSION_AUDIENCE,
     });
-    if (!payload.sub || typeof payload.email !== 'string') return null;
-    return { userId: payload.sub, email: payload.email };
+    // Fail closed on a pre-Phase-8 cookie with no epoch: everyone re-logs in
+    // once on this deploy, which is the correct trade for revocability.
+    if (!payload.sub || typeof payload.email !== 'string' || typeof payload.ep !== 'number') {
+      return null;
+    }
+    return { userId: payload.sub, email: payload.email, epoch: payload.ep };
   } catch {
     return null;
   }
@@ -85,7 +97,9 @@ async function readSessionClaims(): Promise<SessionClaims | null> {
 export type CurrentUser = {
   id: string;
   email: string;
+  role: string;
   emailVerifiedAt: Date | null;
+  disabledAt: Date | null;
   createdAt: Date;
 };
 
@@ -99,11 +113,39 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 
   const user = await prisma.user.findUnique({
     where: { id: claims.userId },
-    select: { id: true, email: true, emailVerifiedAt: true, createdAt: true },
+    select: {
+      id: true, email: true, role: true, emailVerifiedAt: true,
+      disabledAt: true, createdAt: true, sessionEpoch: true, lastSeenAt: true,
+    },
   });
 
   if (!user || !user.emailVerifiedAt) return null;
-  return user;
+
+  // A disabled account stops working on its NEXT request, not at cookie
+  // expiry. This is the web half; authenticateExt() is the extension half.
+  if (user.disabledAt) return null;
+
+  // Force-logout: an admin bumping sessionEpoch invalidates every outstanding
+  // cookie for this user without a session table.
+  if (claims.epoch !== user.sessionEpoch) return null;
+
+  // Throttled activity stamp — powers "active users (7d)" without a write on
+  // every single request.
+  const FIFTEEN_MIN = 15 * 60 * 1000;
+  if (!user.lastSeenAt || Date.now() - user.lastSeenAt.getTime() > FIFTEEN_MIN) {
+    void prisma.user
+      .update({ where: { id: user.id }, data: { lastSeenAt: new Date() } })
+      .catch(() => {});
+  }
+
+  return {
+    id: user.id,
+    email: user.email,
+    role: user.role,
+    emailVerifiedAt: user.emailVerifiedAt,
+    disabledAt: user.disabledAt,
+    createdAt: user.createdAt,
+  };
 }
 
 /** For pages and route handlers that must have a user. Redirects if not. */

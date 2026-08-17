@@ -1,4 +1,4 @@
-import { authenticateExt } from '@/lib/ext/tokens';
+import { authenticateExtDetailed } from '@/lib/ext/tokens';
 import { extFail, extOk, preflight } from '@/lib/ext/cors';
 import { learnAnswer } from '@/lib/answer-rules';
 import { getActiveProfile, ownsProfile } from '@/lib/profiles';
@@ -16,8 +16,12 @@ export const OPTIONS = preflight;
  * same question instantly next time.
  */
 export async function POST(req: Request) {
-  const identity = await authenticateExt(req);
-  if (!identity) return extFail(req, 401, 'Invalid or missing API token.');
+  const auth = await authenticateExtDetailed(req);
+  if (auth.kind === 'invalid') return extFail(req, 401, 'Invalid or missing API token.');
+  if (auth.kind === 'disabled') {
+    return extFail(req, 403, 'This JobFill account has been disabled. Contact support.');
+  }
+  const identity = auth.identity;
 
   let raw: unknown;
   try {

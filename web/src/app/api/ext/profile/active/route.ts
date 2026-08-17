@@ -1,4 +1,4 @@
-import { authenticateExt } from '@/lib/ext/tokens';
+import { authenticateExtDetailed } from '@/lib/ext/tokens';
 import { extFail, extOk, preflight } from '@/lib/ext/cors';
 import { getActiveProfile } from '@/lib/profiles';
 import { parseKeywords } from '@/lib/keywords';
@@ -16,8 +16,12 @@ export const OPTIONS = preflight;
  * never file contents.
  */
 export async function GET(req: Request) {
-  const identity = await authenticateExt(req);
-  if (!identity) return extFail(req, 401, 'Invalid or missing API token.');
+  const auth = await authenticateExtDetailed(req);
+  if (auth.kind === 'invalid') return extFail(req, 401, 'Invalid or missing API token.');
+  if (auth.kind === 'disabled') {
+    return extFail(req, 403, 'This JobFill account has been disabled. Contact support.');
+  }
+  const identity = auth.identity;
 
   const profile = await getActiveProfile(identity.userId);
   if (!profile) {

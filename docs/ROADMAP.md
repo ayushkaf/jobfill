@@ -96,14 +96,43 @@ limiting on auth routes, README with VPS deploy instructions (nginx reverse prox
 
 See `docs/ADDENDUM-2.md` for full detail. Summary:
 
-- **7 — AI decision engine.** Three-layer answer pipeline (exact rules → batched AI decision →
-  human), one `/api/ext/ai/decide` call per page, confidence-driven UI colours, `DecisionCache`,
-  learning loop that shrinks AI dependence over time.
-- **8 — Admin console.** Roles, `AuditLog`, insights dashboard (fill effectiveness, layer
+- **7 — AI decision engine.** ✅ Done. Three-layer answer pipeline (exact rules → batched AI
+  decision → human), one `/api/ext/ai/decide` call per page, confidence-driven UI colours,
+  `DecisionCache`, learning loop that shrinks AI dependence over time.
+- **8 — Admin console.** ✅ Done. Roles, `AuditLog`, insights dashboard (fill effectiveness, layer
   breakdown, cache hit rate, top unmatched questions), user handling, feature flags.
 - **9 — Universal site engine.** Any job site via `optional_host_permissions` + explicit per-site
   user opt-in, generic engine + per-site adapters, detection-only verification pass before first
   real fill.
+
+### Phase 8, as built
+
+Plan: `docs/PHASE-8-PLAN.md` (normative). Adversarial review: `docs/PHASE-8-ATTACKS.md`.
+Deploy: `docs/DEPLOY.md`.
+
+| Area | Where |
+|---|---|
+| Append-only audit trail, three layers | `web/src/lib/admin/audit.ts`, `web/src/lib/db.ts`, `prisma/migrations/1_audit_log_immutable` |
+| Privacy lens (DEFAULT / SUPPORT / NEVER) | `web/src/lib/admin/lens.ts` — `TIERS` is the single source of truth |
+| Support view — the one path to user content | `web/src/lib/admin/support.ts` |
+| Roles, disable, force-logout, last-admin rule | `web/src/lib/admin/roles.ts` |
+| k-anonymous aggregates (k = 5, distinct users) | `web/src/lib/admin/aggregates.ts` |
+| Question-text sanitisation at ingestion | `web/src/lib/admin/redact.ts`, `ingest.ts` |
+| Feature flags, server-enforced kill switch | `web/src/lib/admin/flags.ts` |
+| Retention sweeper (dry run by default) | `web/scripts/sweep.mjs` |
+| DB invariants, verified after apply | `web/scripts/db-invariants.mjs` |
+
+Three properties are worth restating because they constrain future work:
+
+1. **The admin is an operator, not a reader.** Every admin surface shows counts, bands, ordinals
+   and timestamps. Reading what a user wrote requires a 15-minute `SupportGrant` that emails the
+   subject, is visible to every other admin, and logs each read. `writingSample`, document bytes,
+   `storagePath`, `passwordHash` and `anthropicKeyEnc` are NEVER-tier — unreachable under any grant.
+2. **No impersonation.** No admin path mints a token, session, or password for another user. A
+   boundary test greps for it.
+3. **The kill switch is server-side.** `aiEnabled=off` is enforced inside `/api/ext/ai/decide`, so
+   a stale extension holding `aiDrafting=true` from a cached profile response is still refused on
+   its next attempt.
 
 ## Engineering conventions
 

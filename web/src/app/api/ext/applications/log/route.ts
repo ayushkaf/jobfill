@@ -1,9 +1,12 @@
-import { authenticateExt } from '@/lib/ext/tokens';
+import { authenticateExtDetailed } from '@/lib/ext/tokens';
 import { extFail, extOk, preflight } from '@/lib/ext/cors';
 import { prisma } from '@/lib/db';
 import { getActiveProfile, ownsProfile } from '@/lib/profiles';
 import { recordRuleUsage } from '@/lib/answer-rules';
 import { applicationLogSchema } from '@/lib/validation/ext';
+import { dayKeyOf, siteDomainOf } from '@/lib/admin/daykey';
+import { recordAiUsage } from '@/lib/admin/ingest';
+import { getFlags } from '@/lib/admin/flags';
 
 export const runtime = 'nodejs';
 
@@ -11,8 +14,12 @@ export const OPTIONS = preflight;
 
 /** POST /api/ext/applications/log — record one fill session. */
 export async function POST(req: Request) {
-  const identity = await authenticateExt(req);
-  if (!identity) return extFail(req, 401, 'Invalid or missing API token.');
+  const auth = await authenticateExtDetailed(req);
+  if (auth.kind === 'invalid') return extFail(req, 401, 'Invalid or missing API token.');
+  if (auth.kind === 'disabled') {
+    return extFail(req, 403, 'This JobFill account has been disabled. Contact support.');
+  }
+  const identity = auth.identity;
 
   let raw: unknown;
   try {
@@ -37,9 +44,18 @@ export async function POST(req: Request) {
     profileId = active.id;
   }
 
+  const flags = await getFlags();
+  const dayKey = dayKeyOf(new Date(), flags.dayKeyTz);
+  const siteDomain = siteDomainOf(parsed.data.jobUrl, parsed.data.site);
+
   const log = await prisma.applicationLog.create({
     data: {
       profileId,
+      // Denormalised so aggregates can fold by distinct USER without joining
+      // through Profile on every dashboard render.
+      userId: identity.userId,
+      siteDomain,
+      dayKey,
       site: parsed.data.site,
       jobTitle: parsed.data.jobTitle ?? null,
       jobUrl: parsed.data.jobUrl ?? null,
@@ -61,6 +77,21 @@ export async function POST(req: Request) {
   });
 
   await recordRuleUsage(profileId, parsed.data.usedRuleIds ?? []);
+
+  // Analytics roll-up. Deliberately after the row the caller cares about, and
+  // individually guarded inside, so a stats failure can never fail a fill.
+  await recordAiUsage({
+    userId: identity.userId,
+    dayKey,
+    calls: parsed.data.decideCalls,
+    cacheHits: parsed.data.cacheHits,
+    cacheMisses: parsed.data.cacheMisses,
+    inputTokens: parsed.data.inputTokens,
+    outputTokens: parsed.data.outputTokens,
+    cacheReadTokens: parsed.data.cacheReadTokens,
+    cacheCreationTokens: parsed.data.cacheCreationTokens,
+    estimatedCostMicros: parsed.data.estimatedCostMicros,
+  });
 
   return extOk(req, { log }, { status: 201 });
 }

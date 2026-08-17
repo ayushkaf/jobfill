@@ -60,8 +60,13 @@ async function callApi<T>(
         ? obj.error
         : res.status === 401
           ? 'Token rejected. Generate a new one in JobFill settings.'
-          : `Request failed (${res.status}).`;
-    return { ok: false, error };
+          : res.status === 403
+            ? 'This JobFill account is not permitted to do that.'
+            : `Request failed (${res.status}).`;
+    // The server sends a stable code for conditions the client must handle
+    // differently from a generic failure — never string-match the prose.
+    const code = typeof obj.code === 'string' ? obj.code : undefined;
+    return { ok: false, error, code };
   }
 
   return { ok: true, data: obj as T };
@@ -124,6 +129,17 @@ async function handle(message: BgRequest): Promise<BgResponse> {
           filledCount: message.filledCount,
           reviewCount: message.reviewCount,
           usedRuleIds: message.usedRuleIds,
+          layer1Count: message.layer1Count,
+          layer2Count: message.layer2Count,
+          layer3Count: message.layer3Count,
+          cacheHits: message.cacheHits,
+          cacheMisses: message.cacheMisses,
+          decideCalls: message.decideCalls,
+          inputTokens: message.inputTokens,
+          outputTokens: message.outputTokens,
+          cacheReadTokens: message.cacheReadTokens,
+          cacheCreationTokens: message.cacheCreationTokens,
+          estimatedCostMicros: message.estimatedCostMicros,
         }),
       });
 

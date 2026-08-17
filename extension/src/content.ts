@@ -32,11 +32,14 @@ function send<T>(message: BgRequest): Promise<BgResponse<T>> {
 
 let profile: ActiveProfileResponse | null = null;
 let lastOutcomes: FillOutcome[] = [];
+/** Set when the server reports the global AI switch is off. */
+let aiDisabledNotice: string | null = null;
 
 async function fill(): Promise<void> {
   if (!profile) return;
 
   clearHighlights(document);
+  aiDisabledNotice = null;
 
   const job = getJobContext(document);
 
@@ -56,6 +59,13 @@ async function fill(): Promise<void> {
         questions,
       });
       if (!res.ok) {
+        // aiEnabled is off globally. This is an operator decision, not a
+        // fault: fall back to Layers 1 + 3 with the saved answers that already
+        // filled, and say so once in the panel rather than surfacing an error.
+        if (res.code === 'ai_disabled') {
+          aiDisabledNotice = res.error;
+          return null;
+        }
         console.info('[JobFill] decide skipped:', res.error);
         return null;
       }
@@ -71,7 +81,7 @@ async function fill(): Promise<void> {
   applyHighlights(outcomes);
   annotateReasons(outcomes);
 
-  renderPanel(document, outcomes, profile, {
+  renderPanel(document, outcomes, profile, aiDisabledNotice, {
     onRefill: () => void fill(),
 
     onSaveRule: async (question, answer) => {

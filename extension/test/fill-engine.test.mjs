@@ -285,7 +285,7 @@ describe('AI drafting (Layer 2)', () => {
     engine.renderPanel(doc, after, {
       profile: { id: 'p1', name: 'IT Worker' }, documents: [], rules: RULES,
       capabilities: { aiDrafting: true },
-    }, { onRefill() {}, async onSaveRule() { return { ok: true }; }, onFocusBlock() {} });
+    }, null, { onRefill() {}, async onSaveRule() { return { ok: true }; }, onFocusBlock() {} });
 
     const panel = doc.getElementById('jobfill-panel');
     // Phase 7 renamed this section to the addendum's wording.
@@ -339,7 +339,7 @@ describe('panel', () => {
       documents: [{ id: 'd1', kind: 'resume', label: 'IT_Resume_2026.pdf', filename: 'r.pdf', isDefault: true }],
       rules: RULES,
       capabilities: { aiDrafting: false },
-    }, {
+    }, null, {
       onRefill() {},
       async onSaveRule() { return { ok: true }; },
       onFocusBlock() {},
@@ -364,7 +364,7 @@ describe('panel', () => {
     engine.renderPanel(doc, outcomes, {
       profile: { id: 'p1', name: 'IT Worker' }, documents: [], rules: [],
       capabilities: { aiDrafting: false },
-    }, { onRefill() {}, async onSaveRule() { return { ok: true }; }, onFocusBlock() {} });
+    }, null, { onRefill() {}, async onSaveRule() { return { ok: true }; }, onFocusBlock() {} });
 
     const panel = doc.getElementById('jobfill-panel');
     assert.equal(panel.querySelector('img'), null, 'no element was created from question text');

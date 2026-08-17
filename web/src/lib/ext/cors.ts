@@ -46,5 +46,10 @@ export function preflight(req: Request): NextResponse {
 export const extOk = (req: Request, data: object, init?: ResponseInit) =>
   withCors(NextResponse.json(data, init), req);
 
-export const extFail = (req: Request, status: number, error: string) =>
-  withCors(NextResponse.json({ error }, { status }), req);
+/**
+ * `code` is a stable machine-readable reason the extension can branch on.
+ * The human-readable `error` is for logs and UI; a client must never have to
+ * string-match prose to decide how to behave.
+ */
+export const extFail = (req: Request, status: number, error: string, code?: string) =>
+  withCors(NextResponse.json(code ? { error, code } : { error }, { status }), req);

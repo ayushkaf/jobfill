@@ -1,4 +1,5 @@
-import { authenticateExt } from '@/lib/ext/tokens';
+import { authenticateExtDetailed } from '@/lib/ext/tokens';
+import { getFlags } from '@/lib/admin/flags';
 import { extFail, extOk, preflight } from '@/lib/ext/cors';
 import { prisma } from '@/lib/db';
 import { getActiveProfile, ownsProfile } from '@/lib/profiles';
@@ -19,8 +20,29 @@ export const OPTIONS = preflight;
  * nothing here can override a confirmed rule.
  */
 export async function POST(req: Request) {
-  const identity = await authenticateExt(req);
-  if (!identity) return extFail(req, 401, 'Invalid or missing API token.');
+  const auth = await authenticateExtDetailed(req);
+  if (auth.kind === 'invalid') return extFail(req, 401, 'Invalid or missing API token.');
+  if (auth.kind === 'disabled') {
+    // 403, not 401: the token is fine, the account is not. Telling them to
+    // re-pair would send them in circles.
+    return extFail(req, 403, 'This JobFill account has been disabled. Contact support.');
+  }
+  const identity = auth.identity;
+
+  // ADDITION 3 — the kill switch is only a kill switch if the SERVER enforces
+  // it. Checked here, on every attempt, so flipping aiEnabled off takes effect
+  // on the next /decide rather than whenever an extension next refreshes its
+  // cached profile. The 403 carries a machine-readable code the extension
+  // already knows how to degrade from (Layers 1 + 3, no error surfaced).
+  const flags = await getFlags();
+  if (!flags.aiEnabled) {
+    return extFail(
+      req,
+      403,
+      'AI answering is temporarily switched off. Your saved answers still work.',
+      'ai_disabled',
+    );
+  }
 
   let raw: unknown;
   try {

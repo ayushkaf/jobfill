@@ -1,4 +1,5 @@
-import { authenticateExt } from '@/lib/ext/tokens';
+import { authenticateExtDetailed } from '@/lib/ext/tokens';
+import { getFlags } from '@/lib/admin/flags';
 import { extFail, extOk, preflight } from '@/lib/ext/cors';
 import { getActiveProfile, ownsProfile } from '@/lib/profiles';
 import { prisma } from '@/lib/db';
@@ -19,8 +20,17 @@ export const OPTIONS = preflight;
  * is ever treated as a confirmed answer.
  */
 export async function POST(req: Request) {
-  const identity = await authenticateExt(req);
-  if (!identity) return extFail(req, 401, 'Invalid or missing API token.');
+  const auth = await authenticateExtDetailed(req);
+  if (auth.kind === 'invalid') return extFail(req, 401, 'Invalid or missing API token.');
+  if (auth.kind === 'disabled') {
+    return extFail(req, 403, 'This JobFill account has been disabled. Contact support.');
+  }
+  const identity = auth.identity;
+
+  const flags = await getFlags();
+  if (!flags.aiEnabled) {
+    return extFail(req, 403, 'AI drafting is temporarily switched off.', 'ai_disabled');
+  }
 
   let raw: unknown;
   try {
