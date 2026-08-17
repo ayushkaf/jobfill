@@ -175,7 +175,10 @@ export function structureOnly(el: Element): string | null {
 
   const html = built.outerHTML;
   if (html.length === 0) return null;
-  return html.length > MAX_FEEDBACK_HTML ? html.slice(0, MAX_FEEDBACK_HTML) : html;
+  // Over the cap returns NULL, never a slice. Slicing produced a half-open tag
+  // fragment — precisely the thing the server must never attempt to parse —
+  // and the caller already treats null as "do not transmit".
+  return html.length > MAX_FEEDBACK_HTML ? null : html;
 }
 
 /**

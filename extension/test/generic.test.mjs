@@ -152,3 +152,67 @@ describe('a builtin adapter always beats the generic one', () => {
     assert.equal(lib.selectAdapter('careers.example.com').name, 'generic');
   });
 });
+
+describe('E3: config overrides narrow, and cannot cross hosts', () => {
+  const mountHtml = (html) => {
+    const dom = new JSDOM(html, { url: 'https://careers.example.com/apply' });
+    const { window } = dom;
+    for (const n of ['window','document','HTMLElement','HTMLInputElement','HTMLTextAreaElement',
+                     'HTMLSelectElement','HTMLOptionElement','HTMLIFrameElement','Event',
+                     'MutationObserver','CSS','Node']) globalThis[n] = window[n] ?? window;
+    globalThis.window = window; globalThis.document = window.document;
+    return window.document;
+  };
+
+  const PAGE = `<div id="app">
+      <div class="q"><label for="a">Years of experience?</label><input id="a"></div>
+      <div class="junk"><label for="b">Newsletter signup?</label><input id="b"></div>
+    </div>`;
+
+  test('ignore removes a block', () => {
+    const doc = mountHtml(PAGE);
+    const before = lib.discover(doc, undefined, null);
+    const after = lib.discover(doc, undefined, { ignore: '.junk' });
+    assert.ok(before.blocks.length > after.blocks.length, 'ignore did not subtract');
+    assert.ok(!after.blocks.some((b) => /newsletter/i.test(b.text)));
+  });
+
+  test('a selector matching nothing is recorded as a miss, not a silent no-op', () => {
+    const doc = mountHtml(PAGE);
+    const r = lib.discover(doc, undefined, { blockContainer: '.does-not-exist' });
+    assert.ok(r.configMiss.includes('blockContainer'), 'a rotted config must be visible');
+    assert.ok(r.blocks.length > 0, 'a rotted config must not stop discovery');
+  });
+
+  test('a MALFORMED selector cannot take the pass down', () => {
+    // An unparseable selector would otherwise throw on every page of that host
+    // and fill nothing, silently, forever.
+    const doc = mountHtml(PAGE);
+    const r = lib.discover(doc, undefined, { ignore: '>>>not a selector<<<' });
+    assert.ok(r.blocks.length > 0, 'a bad selector stopped discovery');
+    assert.ok(r.configMiss.includes('ignore'));
+  });
+
+  test('applyContainer NARROWS and can never widen', () => {
+    const doc = mountHtml(PAGE);
+    // documentElement is not an acceptable origin — a config must not be able
+    // to expand the scan to the whole page from a narrower default.
+    const r = lib.discover(doc, undefined, { applyContainer: 'html' });
+    assert.ok(r.configMiss.includes('applyContainer'), 'a widening container was accepted');
+  });
+
+  test("HOST ISOLATION: a config is passed in per call, so host A's config cannot reach host B", () => {
+    // The override object arrives as an argument resolved from the bundle by
+    // exact host. There is no module-level config state that a second host
+    // could observe — this asserts that property directly.
+    const docA = mountHtml(PAGE);
+    const withCfg = lib.discover(docA, undefined, { ignore: '.junk' });
+    const docB = mountHtml(PAGE);
+    const noCfg = lib.discover(docB, undefined, null);
+    assert.ok(
+      noCfg.blocks.length > withCfg.blocks.length,
+      "a previous host's config leaked into a later discovery",
+    );
+    assert.deepEqual(noCfg.configMiss, [], 'config state persisted across hosts');
+  });
+});

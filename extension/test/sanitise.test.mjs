@@ -99,6 +99,7 @@ describe('report-wrong transmits structure, never values', () => {
   test('output is capped', () => {
     const d = new JSDOM(`<div>${'<span>x</span>'.repeat(20000)}</div>`).window.document;
     const out = lib.structureOnly(d.querySelector('div'));
-    assert.ok(out.length <= lib.MAX_FEEDBACK_HTML, 'exceeded the transmission cap');
+    // Over the cap is null — do not transmit — never a truncated fragment.
+    assert.equal(out, null, 'an oversized block must not be sent as a slice');
   });
 });

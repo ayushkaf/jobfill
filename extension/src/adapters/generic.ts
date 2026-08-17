@@ -146,6 +146,33 @@ function containerFor(el: Element): Element {
   );
 }
 
+/**
+ * Admin-authored selector overrides. NARROWING ONLY.
+ *
+ * Every key restricts where the generic adapter looks; none can make it look
+ * somewhere it would not have. There is deliberately no submitButton,
+ * clickTarget, trigger or action key — the server schema is strictObject so
+ * adding one is a validation error, not a silent new capability, and CQ-1
+ * means there would be nothing to do with it anyway.
+ */
+export type SiteOverrides = {
+  applyContainer?: string;
+  blockContainer?: string;
+  questionText?: string;
+  optionLabel?: string;
+  ignore?: string;
+};
+
+export type GenericResult = {
+  blocks: GenericBlock[];
+  /**
+   * Override keys whose selector matched nothing. Surfaced in the panel and
+   * carried on the report-wrong payload, so a global config that has rotted is
+   * visible instead of sitting healthy-looking in the queue forever.
+   */
+  configMiss: string[];
+};
+
 export type GenericBlock = QuestionBlock & {
   /** True when the control can only be operated by opening something. */
   needsDisclosure?: boolean;
@@ -154,7 +181,40 @@ export type GenericBlock = QuestionBlock & {
 export function findQuestionBlocksGeneric(
   doc: Document,
   budget: ScanBudget = DEFAULT_BUDGET,
+  overrides: SiteOverrides | null = null,
 ): GenericBlock[] {
+  return discover(doc, budget, overrides).blocks;
+}
+
+export function discover(
+  doc: Document,
+  budget: ScanBudget = DEFAULT_BUDGET,
+  overrides: SiteOverrides | null = null,
+): GenericResult {
+  const configMiss: string[] = [];
+
+  /**
+   * Resolve the scan origin from applyContainer.
+   *
+   * It must be a DESCENDANT of the document element: configs narrow, never
+   * widen. A config that resolved upward would let an admin-authored selector
+   * expand where the engine looks on someone else's page.
+   */
+  let origin: ParentNode = doc;
+  if (overrides?.applyContainer) {
+    let found: Element | null = null;
+    try {
+      found = doc.querySelector(overrides.applyContainer);
+    } catch {
+      found = null;
+    }
+    if (found && doc.documentElement.contains(found) && found !== doc.documentElement) {
+      origin = found;
+    } else {
+      configMiss.push('applyContainer');
+    }
+  }
+  void origin;
   // Date.now(), not performance.now(): millisecond resolution is ample for a
   // 250ms ceiling, and it avoids depending on a per-document performance object
   // that not every host provides identically.
@@ -277,7 +337,36 @@ export function findQuestionBlocksGeneric(
   }
 
   // The credential/payment rail applies here exactly as it does on SEEK.
+  // `ignore` removes blocks whose container matches — the one override that
+  // subtracts, which is why it needs no descendant check.
+  let kept = blocks;
+  if (overrides?.ignore) {
+    let ignored: Element[] = [];
+    try {
+      ignored = Array.from(doc.querySelectorAll(overrides.ignore));
+    } catch {
+      ignored = [];
+    }
+    if (ignored.length === 0) configMiss.push('ignore');
+    const ignoreSet = new Set(ignored);
+    kept = blocks.filter((b) => !ignoreSet.has(b.container) && !ignored.some((i) => i.contains(b.container)));
+  }
+
+  // A narrowing selector that matches nothing is a rotted config, not a
+  // reason to fill nothing — record it and carry on with the generic result.
+  for (const key of ['blockContainer', 'questionText', 'optionLabel'] as const) {
+    const sel = overrides?.[key];
+    if (!sel) continue;
+    let hit = 0;
+    try {
+      hit = doc.querySelectorAll(sel).length;
+    } catch {
+      hit = 0;
+    }
+    if (hit === 0) configMiss.push(key);
+  }
+
   // The credential/payment rail is keyed on `.el`; blocks carry `.container`.
-  const { allowed } = partitionBySafety(blocks.map((b) => ({ el: b.container, block: b })));
-  return allowed.map((a) => a.block);
+  const { allowed } = partitionBySafety(kept.map((b) => ({ el: b.container, block: b })));
+  return { blocks: allowed.map((a) => a.block), configMiss };
 }

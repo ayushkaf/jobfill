@@ -17,3 +17,4 @@ export { planReconcile, scriptIdFor, hostFromScriptId } from './sites/reconcile'
 export { rootOf, labelFor, ariaLabelledBy, resolveQuestionText, optionLabelFor, cleanText } from './adapters/labels';
 export { findQuestionBlocksGeneric, DEFAULT_BUDGET } from './adapters/generic';
 export { selectAdapter } from './adapters/index';
+export { discover } from './adapters/generic';
