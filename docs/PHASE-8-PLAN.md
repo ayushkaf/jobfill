@@ -1921,3 +1921,38 @@ real:
 encoding) in the next migration that touches the table, backfill from the
 prefix, and surface it on `/admin/support`. Until then `parseGroups()` is the
 single place that knows the layout, and the boundary tests pin the behaviour.
+
+### `NEVER_FIELDS` matches bare field names, not model+field paths
+
+**What was built.** `NEVER_FIELDS` in `src/lib/admin/lens.ts` is flattened to a
+list of bare column names, and the boundary test in `admin.test.mjs` greps the
+admin source for `<name>: true`. So a field is banned by its *name*, everywhere,
+regardless of which model it belongs to.
+
+**Why it survived Phase 8.** The five NEVER-tier columns
+(`writingSample`, `passwordHash`, `anthropicKeyEnc`, `storagePath`, `tokenHash`)
+happen to have names that are unique across the schema, so bare-token matching
+and qualified matching give identical answers today.
+
+**What it costs.** It constrains the schema from a direction nobody expects.
+Phase 9 hit this immediately: the natural name for `AdapterFeedback`'s reporter
+column was `userId`, and tiering that as NEVER would have banned the literal
+string `userId: true` across the whole admin tree — breaking three existing,
+entirely legitimate selects (`aggregates.ts`, `lens.ts`, `roles.ts`). The column
+is called `reporterUserId` purely to route around the matcher. That is the
+enforcement mechanism dictating schema naming, which is backwards.
+
+It also means the scan cannot express "`Document.storagePath` is NEVER but
+`SomeOtherModel.storagePath` is fine" — a distinction a future model may need.
+
+**Fix when touched.** Make `NEVER_FIELDS` entries qualified `Model.field` pairs
+and have the scan match on the select's enclosing model context rather than on a
+bare token. That is a real change to the scan (it currently has no notion of
+which model a `select` belongs to), which is why it was not done inside Phase 9
+— the shipped behaviour is correct, only its expressiveness is limited. Until
+then, a NEVER-tier column must be given a name that is unique across the schema,
+and `reporterUserId` is the standing example of what that costs.
+
+Related: the scan's file predicate was widened in Phase 9 (`isAdminFile` now
+also reads `lib/admin/` and `lib/sites/`, which it previously skipped entirely)
+and a test now pins its own coverage.

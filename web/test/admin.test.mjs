@@ -90,7 +90,27 @@ function walk(dir, out = []) {
 }
 const ALL_FILES = walk(srcDir);
 const read = (f) => readFileSync(f, 'utf8');
-const isAdminFile = (f) => f.includes(`${'admin'}`) && (f.includes('(admin)') || f.includes('api\\admin') || f.includes('api/admin'));
+/**
+ * Which files the privacy scans read.
+ *
+ * WIDENED in Phase 9. The original predicate required '(admin)' or 'api/admin'
+ * in the path, which meant it read the admin PAGES and ROUTES and none of the
+ * admin LIBRARY — so lens.ts, support.ts, roles.ts and aggregates.ts, the four
+ * files that actually decide what an operator can see, were exempt from the
+ * NEVER-column scan and the impersonation scan that exist to police them.
+ *
+ * lib/sites is included too: policy.ts joins EnabledSite to a user, which is
+ * SUPPORT-tier disclosure, so it belongs inside the same boundary.
+ */
+const isAdminFile = (f) => {
+  const n = f.replaceAll('\\', '/');
+  return (
+    n.includes('/(admin)/') ||
+    n.includes('/api/admin/') ||
+    n.includes('/lib/admin/') ||
+    n.includes('/lib/sites/')
+  );
+};
 
 // ---------------------------------------------------------------------------
 
@@ -204,6 +224,29 @@ describe('AuditLog is append-only by construction', () => {
 });
 
 describe('privacy boundary', () => {
+  test('the scan actually reads the files it exists to police', () => {
+    // A predicate that quietly stops matching is indistinguishable from a
+    // codebase with no violations. Before Phase 9 this scan required
+    // '(admin)' or 'api/admin' in the path and therefore read NONE of
+    // lib/admin — the four files that decide what an operator can see were
+    // exempt from the very checks written for them.
+    const covered = ALL_FILES.filter(isAdminFile).map((f) => f.replaceAll('\\', '/'));
+    for (const must of [
+      '/lib/admin/lens.ts',
+      '/lib/admin/support.ts',
+      '/lib/admin/roles.ts',
+      '/lib/admin/aggregates.ts',
+      '/lib/sites/policy.ts',
+      '/api/admin/actions/route.ts',
+    ]) {
+      assert.ok(
+        covered.some((f) => f.endsWith(must)),
+        `the privacy scan no longer reads ${must} — it is exempt from its own rules`,
+      );
+    }
+    assert.ok(covered.length >= 15, `scan coverage collapsed to ${covered.length} files`);
+  });
+
   test('the tier table marks the fields that must never be read', () => {
     const never = Object.fromEntries(
       Object.entries(lib.TIERS).map(([m, f]) => [m, Object.entries(f).filter(([, t]) => t === 'NEVER').map(([k]) => k)]),
