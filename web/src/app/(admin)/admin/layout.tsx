@@ -34,6 +34,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             <Link href="/admin/settings" className="text-sm text-slate-400 transition hover:text-white">
               Settings
             </Link>
+            <Link href="/admin/sites" className="text-sm text-slate-400 transition hover:text-white">
+              Sites
+            </Link>
             <Link href="/admin/support" className="text-sm text-slate-400 transition hover:text-white">
               Support
             </Link>
