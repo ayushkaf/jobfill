@@ -72,7 +72,12 @@ async function callApi<T>(
   return { ok: true, data: obj as T };
 }
 
-async function handle(message: BgRequest): Promise<BgResponse> {
+async function handle(message: BgRequest, senderHostname: string | null = null): Promise<BgResponse> {
+  // Derived by the listener from sender.origin — never from the message body.
+  // Stage D3 uses it to resolve site policy per request; until then it is
+  // threaded so the plumbing exists and the listener's refusal of a
+  // body-supplied host is meaningful rather than theoretical.
+  void senderHostname;
   switch (message.type) {
     case 'getProfile':
       return callApi<ActiveProfileResponse>('/profile/active', { method: 'GET' });
@@ -148,8 +153,44 @@ async function handle(message: BgRequest): Promise<BgResponse> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: BgRequest, _sender, sendResponse) => {
-  handle(message)
+/**
+ * The origin a content-script message came from is DERIVED FROM THE SENDER,
+ * never read from the message body.
+ *
+ * Before Phase 9 the sender was ignored (`_sender`) because content.js only
+ * ever ran on SEEK, so there was one possible origin. Once the script can be
+ * registered on arbitrary hosts, a body-supplied origin would let a script
+ * running on evil.example ask for — and receive — the site policy, selector
+ * overrides and fill capability belonging to careers.acme.com.
+ *
+ * `sender.origin` is set by Chrome and cannot be forged by page script.
+ */
+function senderHost(sender: { tab?: unknown; origin?: string; url?: string }): string | null {
+  // No tab means it did not come from a page context (popup, options). Those
+  // are trusted surfaces and supply their own host explicitly.
+  if (!sender.tab) return null;
+  const raw = sender.origin ?? sender.url;
+  if (!raw) return null;
+  try {
+    return new URL(raw).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+chrome.runtime.onMessage.addListener((message: BgRequest, sender, sendResponse) => {
+  const fromPage = Boolean((sender as { tab?: unknown }).tab);
+  const derivedHost = senderHost(sender as { tab?: unknown; origin?: string; url?: string });
+
+  // A page-context message that carries its own host is refused outright
+  // rather than quietly corrected: a client sending one is either an old
+  // build or is probing, and both are worth failing loudly.
+  if (fromPage && typeof (message as { host?: unknown }).host === 'string') {
+    sendResponse({ ok: false, error: 'host is derived from the sender, not the body' });
+    return true;
+  }
+
+  handle(message, fromPage ? derivedHost : null)
     .then(sendResponse)
     .catch((err: unknown) =>
       sendResponse({ ok: false, error: err instanceof Error ? err.message : 'Unexpected error.' }),

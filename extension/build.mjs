@@ -9,6 +9,7 @@ const watch = process.argv.includes('--watch');
  */
 const browserBundles = {
   entryPoints: {
+    popup: 'src/popup/popup.ts',
     content: 'src/content.ts',
     background: 'src/background.ts',
     options: 'src/options/options.ts',
@@ -35,6 +36,7 @@ async function copyStatic() {
   await mkdir('dist', { recursive: true });
   await cp('manifest.json', 'dist/manifest.json');
   await cp('src/options/options.html', 'dist/options.html');
+  await cp('src/popup/popup.html', 'dist/popup.html');
   await cp('icons', 'dist/icons', { recursive: true }).catch(() => {});
 }
 

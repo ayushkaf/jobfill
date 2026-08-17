@@ -134,3 +134,73 @@ describe('CQ-1: there are no synthetic clicks anywhere, and never will be', () =
     );
   });
 });
+
+/**
+ * INERTNESS, tested as an attack — to the limit this harness allows.
+ *
+ * jsdom has no `chrome.*` namespace, so "the content script does not run on a
+ * non-enabled origin" cannot be demonstrated here; that requires a real
+ * browser and is on the human-verification checklist. What CAN be proved
+ * mechanically is the property that makes the runtime behaviour possible:
+ * the content script has no way to grant itself anything.
+ */
+describe('the content script cannot acquire or extend its own reach', () => {
+  const contentBundle = () => readFileSync(join(ext, 'dist', 'content.js'), 'utf8');
+
+  test('dist/content.js contains no chrome.permissions or chrome.scripting call', () => {
+    // MV3 content scripts get chrome.i18n/storage/dom/runtime and part of
+    // chrome.extension — nothing else. Any such call is dead code that throws
+    // TypeError, so its presence means someone wrote a self-heal path that
+    // silently never runs.
+    const code = contentBundle();
+    for (const forbidden of ['chrome.permissions', 'chrome.scripting']) {
+      assert.ok(
+        !code.includes(forbidden),
+        `${forbidden} appears in the content bundle — a content script cannot call it`,
+      );
+    }
+  });
+
+  test('only the popup and the service worker touch those APIs', () => {
+    const offenders = [];
+    for (const f of ALL) {
+      const n = rel(f);
+      if (n.startsWith('/popup/') || n.startsWith('/sites/') || n === '/background.ts') continue;
+      const code = stripComments(readFileSync(f, 'utf8'));
+      if (/chrome\.(permissions|scripting)\b/.test(code)) offenders.push(n);
+    }
+    assert.deepEqual(offenders, [], 'permission/scripting APIs escaped their modules');
+  });
+
+  test('no source constructs a wildcard host pattern', () => {
+    // One consent, one host. A wildcard pattern anywhere would turn a single
+    // grant into every tenant of a shared ATS.
+    const offenders = [];
+    for (const f of ALL) {
+      const code = stripComments(readFileSync(f, 'utf8'));
+      // Match a literal wildcard inside an https pattern, e.g. https://*.x/ or https://*/
+      if (/https:\/\/\*/.test(code)) offenders.push(rel(f));
+    }
+    assert.deepEqual(offenders, [], 'a wildcard host pattern is constructed in source');
+  });
+
+  test('the manifest keeps SEEK as the only built-in match', () => {
+    const m = JSON.parse(readFileSync(join(ext, 'manifest.json'), 'utf8'));
+    assert.deepEqual(m.host_permissions, [
+      'https://www.seek.com.au/*',
+      'https://seek.com.au/*',
+    ]);
+    assert.deepEqual(m.content_scripts[0].matches, [
+      'https://www.seek.com.au/*',
+      'https://seek.com.au/*',
+    ]);
+    // Everything else is OPTIONAL — granted per site, at request time.
+    assert.deepEqual(m.optional_host_permissions, ['https://*/*']);
+    assert.ok(m.permissions.includes('scripting'), 'scripting is needed to register per-site');
+    // "tabs" stays absent: it costs the permanent "Read your browsing history"
+    // install warning for one string that activeTab already yields.
+    assert.ok(!m.permissions.includes('tabs'), 'tabs would add a scary install-time warning');
+    assert.ok(!m.web_accessible_resources, 'would make JobFill fingerprintable by every page');
+    assert.ok(!m.externally_connectable, 'would let an XSS on the dashboard drive the worker');
+  });
+});

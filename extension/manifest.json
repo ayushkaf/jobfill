@@ -3,20 +3,37 @@
   "name": "JobFill",
   "version": "0.1.0",
   "description": "Fills SEEK screening questions from your JobFill profile. Reviews are yours — it never submits.",
-  "permissions": ["storage", "activeTab"],
-  "host_permissions": ["https://www.seek.com.au/*", "https://seek.com.au/*"],
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.seek.com.au/*",
+    "https://seek.com.au/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://www.seek.com.au/*", "https://seek.com.au/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://www.seek.com.au/*",
+        "https://seek.com.au/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "options_page": "options.html",
   "action": {
-    "default_title": "JobFill"
-  }
+    "default_title": "JobFill",
+    "default_popup": "popup.html"
+  },
+  "minimum_chrome_version": "114",
+  "optional_host_permissions": [
+    "https://*/*"
+  ]
 }
