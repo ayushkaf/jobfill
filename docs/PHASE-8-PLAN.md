@@ -1886,3 +1886,38 @@ Everything raised at critical and high is fixed above. Two low items are deliber
 
 - **Rotating `QUESTION_STAT_SALT` on a schedule.** Declined. Rotation resets distinct-user counting, so a scheduled rotation permanently caps the goldmine's usefulness in exchange for hardening a residual risk that already requires root on the operator's own VPS. The 14-day `QuestionSeen` sweep (adopted) delivers most of the benefit with none of the cost. Documented as a manual option for anyone who wants it.
 - **A retention policy for `AuditLog`.** Declined by design, not by omission — see `AUDIT_LOG` §3.
+---
+
+## Tech debt accepted at Phase 8 sign-off
+
+### `SupportGrant.privateNote` doubles as the field-group store
+
+**What was built.** A grant's authorised field groups are encoded as a
+`groups:profile.freetext,answerRule.content` prefix inside `privateNote`, parsed
+back by `parseGroups()` in `src/lib/admin/support.ts`. The plan implies a
+dedicated column.
+
+**Why.** The set has five members and one consumer. A schema column would have
+meant a second migration in the same phase for a value that is written once at
+grant creation and read once per view.
+
+**What it costs.** Three things, none of them currently biting but all of them
+real:
+
+1. `privateNote` is documented as "operator-authored note, never user content"
+   and is deliberately excluded from the shared grant list and from exports.
+   That exclusion now also hides the field groups, which are *not* sensitive and
+   arguably belong on the register — an admin reviewing a colleague's grant
+   cannot see what it authorised.
+2. The encoding is positional and unvalidated at the database level. A malformed
+   note degrades to zero groups, which `openSupportLens` correctly treats as
+   `no-groups` (fail-closed), but the failure is silent rather than a constraint
+   violation.
+3. It blocks the field from being used for its documented purpose. If an
+   operator note is ever added to the UI, the prefix has to be carved out of the
+   same string.
+
+**Fix when touched.** Add `SupportGrant.groups String` (comma-separated, same
+encoding) in the next migration that touches the table, backfill from the
+prefix, and surface it on `/admin/support`. Until then `parseGroups()` is the
+single place that knows the layout, and the boundary tests pin the behaviour.

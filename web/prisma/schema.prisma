@@ -381,6 +381,12 @@ model AppConfig {
 
   lastSweepAt DateTime?
   updatedAt   DateTime @updatedAt
+
+  /// Set once, by `audit:reseal --apply`, when no row remains under a
+  /// verify-only key. After this, a row still carrying "legacy:jwt" is one the
+  /// backfill DECLINED to re-seal — i.e. one that did not verify — and it
+  /// reads red forever rather than "not migrated yet".
+  auditResealedAt DateTime?
 }
 
 /// Append-only record of every admin action.
@@ -420,12 +426,26 @@ model AuditLog {
   /// mutated by someone with direct DB access still fails verification.
   seal String
 
+  /// Which key sealed this row. Derived from the key material itself
+  /// (shared/seal-core.mjs keyIdFor), never operator-chosen, so a row cannot
+  /// claim a key it was not sealed with. Rows written before the seal key was
+  /// split out of JWT_SECRET carry "legacy:jwt".
+  ///
+  /// Kept optional-with-default rather than required: making it required would
+  /// leave `prisma migrate diff` permanently non-empty against a column that
+  /// has a database default, and a drift-free diff is the parity gate. The
+  /// "every writer sets it" rule is enforced by a repo scan in admin.test.mjs.
+  sealKeyId   String @default("legacy:jwt")
+  /// Layout version of the sealed material. A re-KEY never changes this.
+  sealVersion Int    @default(1)
+
   createdAt DateTime @default(now())
 
   @@index([createdAt])
   @@index([actorUserId, createdAt])
   @@index([targetType, targetId, createdAt])
   @@index([action, createdAt])
+  @@index([sealKeyId])
 }
 
 /// An open, reasoned, time-boxed, audit-logged permission to read one user's

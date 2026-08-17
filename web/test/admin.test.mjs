@@ -18,6 +18,9 @@ const require = createRequire(join(webDir, 'package.json'));
 const { PrismaClient } = require('@prisma/client');
 const rawPrisma = new PrismaClient();
 
+/** Everything this run writes is at or after this instant. */
+const SUITE_STARTED_AT = Date.now();
+
 /**
  * Run `fn` with the AuditLog append-only triggers dropped, then put them back.
  *
@@ -31,7 +34,26 @@ const rawPrisma = new PrismaClient();
  * deliberately — a test that reached into the production script to weaken the
  * database would be one refactor away from the script weakening itself.
  */
+const IS_POSTGRES = /^postgres(ql)?:/.test(process.env.DATABASE_URL ?? '');
+
 async function withoutAuditTriggers(fn) {
+  if (IS_POSTGRES) {
+    // Postgres can suspend triggers without destroying them, which is strictly
+    // safer than drop-and-recreate: a crash inside fn() cannot lose the trigger
+    // DEFINITION, only leave it disabled — recoverable by re-running
+    // db:invariants, whereas a lost definition would need the migration.
+    await rawPrisma.$executeRawUnsafe('ALTER TABLE "AuditLog" DISABLE TRIGGER USER');
+    try {
+      return await fn();
+    } finally {
+      await rawPrisma.$executeRawUnsafe('ALTER TABLE "AuditLog" ENABLE TRIGGER USER');
+    }
+  }
+
+  // SQLite has no DISABLE, so drop and recreate is the only option. The SQL is
+  // duplicated from scripts/db-invariants.mjs rather than imported: a test that
+  // reached into the production script to weaken the database would be one
+  // refactor away from the script weakening itself.
   await rawPrisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS audit_log_no_update');
   await rawPrisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS audit_log_no_delete');
   try {
@@ -397,8 +419,15 @@ describe('roles and the last-admin invariant', () => {
     // they are NOT deleted to make a test go green. An assertion over all
     // history would either be permanently red or would tempt someone to erase
     // evidence, which is the exact failure this table exists to prevent.
-    const mine = (await lib.auditList({ limit: 100 })).filter(
-      (r) => r.actorEmail.includes('@x.com') || r.actorEmail === 'admin@example.com',
+    // Scoped by TIMESTAMP, not by actor email. Matching on the email matched
+    // rows from previous runs against the same database — including, once, rows
+    // that an audit:reseal rotation test had re-keyed to a key the test no
+    // longer held. Those rows are correctly unverifiable; asserting over them
+    // was the bug.
+    const mine = (await lib.auditList({ limit: 200 })).filter(
+      (r) =>
+        r.createdAt.getTime() >= SUITE_STARTED_AT &&
+        (r.actorEmail.includes('@x.com') || r.actorEmail === 'admin@example.com'),
     );
     assert.ok(mine.length > 0, 'the suite should have written rows');
     assert.ok(mine.every((r) => r.sealValid), 'a row written by the app failed verification');

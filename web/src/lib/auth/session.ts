@@ -7,6 +7,26 @@ import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
 import type { OtpPurpose } from '@/lib/auth/otp';
 
+/**
+ * Secure is keyed on the ACTUAL scheme, not on NODE_ENV.
+ *
+ * NODE_ENV=production over plain http (a staging box, a container behind a
+ * terminating proxy that someone has not fitted TLS to yet) would set Secure
+ * and the browser would silently drop the cookie — presenting as "login does
+ * nothing", with no error anywhere. Reading APP_URL says what is actually true.
+ *
+ * sameSite stays 'strict'. Authentication here is code-based, not link-based,
+ * so nothing legitimate arrives as a cross-site navigation. If a magic link is
+ * ever added, the answer is a Lax-scoped landing route — NOT relaxing this.
+ */
+function servedOverHttps(): boolean {
+  try {
+    return new URL(env().APP_URL).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export const SESSION_COOKIE = 'jobfill_session';
 export const PENDING_COOKIE = 'jobfill_pending';
 
@@ -27,7 +47,7 @@ function cookieOptions(maxAge: number) {
   return {
     httpOnly: true,
     sameSite: 'strict' as const,
-    secure: env().NODE_ENV === 'production',
+    secure: servedOverHttps(),
     path: '/',
     maxAge,
   };

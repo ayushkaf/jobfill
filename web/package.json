@@ -20,7 +20,9 @@
     "seed:admin": "node scripts/seed-admin.mjs",
     "test": "node test/build-test-bundle.mjs && node --test test/*.test.mjs",
     "db:invariants": "node scripts/db-invariants.mjs",
-    "db:sweep": "node scripts/sweep.mjs"
+    "db:sweep": "node scripts/sweep.mjs",
+    "audit:reseal": "node scripts/audit-reseal.mjs",
+    "pg:local": "node scripts/pg-local.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",
@@ -40,6 +42,7 @@
     "@types/react": "19.2.0",
     "@types/react-dom": "19.2.0",
     "autoprefixer": "^10.4.20",
+    "embedded-postgres": "^17.10.0-beta.17",
     "esbuild": "^0.25.12",
     "eslint": "^9.17.0",
     "eslint-config-next": "15.5.23",

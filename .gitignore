@@ -34,3 +34,7 @@ next-env.d.ts
 
 # test bundles
 web/test/dist/
+
+# Local embedded Postgres cluster (scripts/pg-local.mjs). A real database with
+# real dev data — must never be committed.
+.pg-local/

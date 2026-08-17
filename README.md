@@ -30,14 +30,15 @@ picker do the rest.
 | 3 | Answer rules + `/api/ext/*` | **done** |
 | 4 | Chrome extension + SEEK fill engine | **done** |
 | 5 | AI drafting | **done** |
-| 6 | Docker, SMTP, production hardening | next |
+| 6 | Docker, SMTP, production hardening | **done** |
 | 7 | AI decision engine (three-layer pipeline) | **done** |
 | 8 | Admin console, audit trail, privacy lens, support view | **done** |
 | 9 | Universal site engine | not started |
 
-Deploying: see [docs/DEPLOY.md](docs/DEPLOY.md). It covers migrations, the first admin, the
-scheduled sweeper, and the one operation that carries a permanent cost — rotating `JWT_SECRET`
-invalidates every existing audit seal.
+Deploying: see [docs/DEPLOY.md](docs/DEPLOY.md) — `docker compose up -d --build` on a clean
+machine, plus nginx + Let's Encrypt, backups, and secret rotation. `JWT_SECRET` is now rotatable
+at any time; the audit trail is keyed separately by `AUDIT_SEAL_SECRET`, whose rotation is handled
+by `npm run audit:reseal`.
 
 ### The admin console, in one paragraph
 

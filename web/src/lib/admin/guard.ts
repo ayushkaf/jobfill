@@ -2,6 +2,7 @@ import 'server-only';
 
 import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
+import { auditIp } from '@/lib/net/client-ip';
 import { getCurrentUser } from '@/lib/auth/session';
 import type { AuditActor } from '@/lib/admin/audit';
 
@@ -52,14 +53,19 @@ export async function requireAdminApi(): Promise<AdminContext | null> {
   return resolveAdmin();
 }
 
-/** Request metadata for the audit trail. */
+/**
+ * Request metadata for the audit trail.
+ *
+ * The IP comes from auditIp(), which returns null unless the request provably
+ * arrived through the trusted proxy. The previous implementation read the first
+ * X-Forwarded-For value directly — a header any client can set — so anyone
+ * could have written a chosen IP into a permanent, append-only record. A blank
+ * is strictly better than a plausible lie in evidence.
+ */
 export async function requestContext(): Promise<{ ip: string | null; userAgent: string | null }> {
   const h = await headers();
   return {
-    ip:
-      h.get('x-forwarded-for')?.split(',')[0]?.trim() ??
-      h.get('x-real-ip') ??
-      null,
+    ip: auditIp(h),
     userAgent: h.get('user-agent'),
   };
 }

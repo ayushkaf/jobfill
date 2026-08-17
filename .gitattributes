@@ -1,0 +1,15 @@
+# Force LF for everything that is executed rather than read.
+#
+# The repo is developed on Windows and deployed in a Linux container. A shell
+# script or entrypoint checked out with CRLF fails inside the image with the
+# famously unhelpful "no such file or directory" — the interpreter path picks up
+# the trailing \r. SQL and .mjs are included because they are also read by tools
+# that are whitespace-sensitive in ways that are tedious to debug.
+*.sh              text eol=lf
+*.mjs             text eol=lf
+*.mts             text eol=lf
+*.sql             text eol=lf
+Dockerfile        text eol=lf
+*.dockerfile      text eol=lf
+docker-compose.yml text eol=lf
+.dockerignore     text eol=lf

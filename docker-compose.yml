@@ -1,0 +1,81 @@
+# JobFill — app + postgres. `docker compose up` on a clean machine.
+#
+# Secrets come from a .env file NEXT TO THIS FILE (not web/.env, which is the
+# development one). Nothing secret is baked into the image.
+#
+#   cp deploy/env.compose.example .env
+#   # edit .env — at minimum JWT_SECRET, AUDIT_SEAL_SECRET, ENCRYPTION_KEY, POSTGRES_PASSWORD
+#   docker compose up -d --build
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jobfill}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-jobfill}
+      # The app seals audit rows over createdAt.toISOString(); keeping the
+      # server in UTC removes one whole class of confusion when someone later
+      # inspects the table with psql.
+      TZ: UTC
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # -q and an explicit user: the default check passes while the server is
+      # still in its initdb phase and not yet accepting real connections.
+      test: ['CMD-SHELL', 'pg_isready -q -U ${POSTGRES_USER:-jobfill} -d ${POSTGRES_DB:-jobfill}']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    # Not published. The app reaches it over the compose network; exposing 5432
+    # to the host is an invitation and buys nothing.
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        # Not just "started". The entrypoint runs migrate deploy immediately,
+        # and against a database still initialising that fails the whole boot.
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-jobfill}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-jobfill}?schema=public
+      APP_URL: ${APP_URL:?APP_URL is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      AUDIT_SEAL_SECRET: ${AUDIT_SEAL_SECRET:?AUDIT_SEAL_SECRET is required}
+      AUDIT_SEAL_SECRET_PREVIOUS: ${AUDIT_SEAL_SECRET_PREVIOUS:-}
+      AUDIT_SEAL_SECRET_LEGACY_JWT: ${AUDIT_SEAL_SECRET_LEGACY_JWT:-}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
+      STORAGE_DIR: /data/storage
+      TRUST_PROXY: ${TRUST_PROXY:-none}
+      PROXY_TOKEN: ${PROXY_TOKEN:-}
+      CSP_MODE: ${CSP_MODE:-report-only}
+      MAIL_DRIVER: ${MAIL_DRIVER:-console}
+      MAIL_FROM: ${MAIL_FROM:-JobFill <no-reply@localhost>}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      AI_DECIDE_MODEL: ${AI_DECIDE_MODEL:-claude-sonnet-5}
+      AI_DRAFT_MODEL: ${AI_DRAFT_MODEL:-claude-haiku-4-5}
+      TZ: UTC
+    volumes:
+      # Named volume, not a bind mount. A bind mount takes the HOST directory's
+      # ownership, which will not be uid 10001, and the container then cannot
+      # write its own uploads. A named volume is initialised from the image,
+      # where /data is already owned by jobfill.
+      - storage:/data/storage
+    ports:
+      # Bound to loopback. nginx is the only thing that should reach the app,
+      # and the proxy-token check (see lib/net/client-ip.ts) assumes exactly
+      # that. Publishing 0.0.0.0:3000 would let anyone bypass the proxy.
+      - '127.0.0.1:3000:3000'
+
+volumes:
+  db-data:
+  storage:

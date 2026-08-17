@@ -1,0 +1,21 @@
+# Everything that must never enter the build context.
+.git
+.gitignore
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/.pg-local
+**/storage
+**/*.db
+**/*.db-journal
+.env
+**/.env
+**/.env.local
+**/.env.*.local
+!**/.env.example
+docs
+extension/test-fixtures
+**/test/dist
+*.md
+!README.md

@@ -27,10 +27,10 @@ criteria and demo it before starting the next.
 | 3 | Answer rules + extension API | **done** |
 | 4 | Chrome extension + SEEK fill engine | **done** |
 | 5 | AI drafting + polish | **done** |
-| 6 | Production readiness | deferred until after 7 |
+| 6 | Production readiness (Docker, SMTP, proxy, health, backups) | **done** |
 | 7 | AI decision engine ("the brain") | **done** |
-| 8 | Admin console | designed + reviewed; build next |
-| 9 | Universal site engine | |
+| 8 | Admin console | **done** |
+| 9 | Universal site engine | not started |
 
 ---
 
@@ -85,12 +85,39 @@ Dashboard application history.
 
 **Accept:** end-to-end on the fixture page including an AI-drafted textarea.
 
-## Phase 6 — Production readiness
+## Phase 6 — Production readiness ✅ Done
 
-`Dockerfile` + `docker-compose.yml` (app + postgres), SMTP mailer driver, security headers, rate
-limiting on auth routes, README with VPS deploy instructions (nginx reverse proxy + Let's Encrypt).
+Plan: `docs/PHASE-6-PLAN.md` (normative). Adversarial review: `docs/PHASE-6-ATTACKS.md`.
+Deploy: `docs/DEPLOY.md`.
 
-**Accept:** `docker compose up` gives a working app on localhost with postgres.
+| Area | Where |
+|---|---|
+| Audit seal key split from `JWT_SECRET` | `web/shared/seal-core.mjs`, `web/src/lib/admin/seal.ts` |
+| Transactional re-seal backfill | `web/scripts/audit-reseal.mjs` |
+| Narrowed append-only trigger | `web/prisma/migrations/3_audit_log_seal_rewrite` |
+| Multi-stage image, non-root, standalone | `Dockerfile`, `deploy/entrypoint.sh` |
+| app + postgres + storage volume | `docker-compose.yml` |
+| Trusted client IP | `web/src/lib/net/client-ip.ts` |
+| Security headers, CSP with a per-request nonce | `web/next.config.mjs`, `web/src/middleware.ts` |
+| Health endpoint | `web/src/app/api/health/route.ts` |
+| Postgres parity without Docker | `web/scripts/pg-local.mjs` |
+
+**Accepted:** the full suite is green against real PostgreSQL 17.10 as well as SQLite — 75 web unit,
+45 extension and 179 end-to-end checks on each engine; zero migration drift (`migrate diff
+--exit-code` returns 0); the append-only invariants are proven on both engines by attempting the
+forbidden writes rather than by reading the DDL; `audit:reseal` is proven by a live key rotation
+with every seal re-verified afterwards; and the health endpoint returns 503 with `db: timeout` when
+Postgres is actually stopped.
+
+Two things Phase 6 changed about earlier phases, both deliberate:
+
+1. **`JWT_SECRET` is now rotatable at any time.** Audit seals are keyed by `AUDIT_SEAL_SECRET`, a
+   separate variable. While they were one key, "force every session out" and "make the whole audit
+   history read as tampered" were the same command — the opposite of what an incident needs.
+2. **The `AuditLog` UPDATE trigger is narrower, not absent.** It now permits rewriting `seal` and
+   `sealKeyId` together, and only when `sealKeyId` actually advances. That is the minimum opening a
+   re-key needs, and it has no window: the alternative — dropping the trigger for the backfill —
+   leaves the table mutable if the process dies mid-run.
 
 ## Phases 7–9
 

@@ -1,6 +1,8 @@
 import 'server-only';
 
-import { createHmac } from 'node:crypto';
+import { SEAL_SEPARATOR, rowToMaterial } from '../../../shared/seal-core.mjs';
+import type { SealMaterialV1 } from '../../../shared/seal-core.mjs';
+import { sealKeyRing, sealRow, verifySealedRow, type SealStatus } from './seal';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
@@ -40,6 +42,8 @@ export const AUDIT_ACTIONS = {
   // configuration
   FLAG_CHANGED: 'flag.changed',
   ANNOUNCEMENT_CHANGED: 'announcement.changed',
+  // integrity
+  AUDIT_RESEALED: 'audit.resealed',
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];
@@ -48,12 +52,20 @@ export type AuditActor = {
   userId: string | null;
   email: string;
   role: string;
+  /**
+   * Optional request provenance, carried on the actor so it threads through
+   * every existing call site (roles.ts, support.ts, lens.ts) without each of
+   * them growing two more parameters. Only ever populated by auditIp(), which
+   * returns null unless the request provably came through the trusted proxy.
+   */
+  ip?: string | null;
+  userAgent?: string | null;
 };
 
 export type AuditEntry = {
   actor: AuditActor;
   action: AuditAction;
-  targetType: 'user' | 'token' | 'config' | 'grant' | 'search' | 'system';
+  targetType: 'user' | 'token' | 'config' | 'grant' | 'search' | 'system' | 'auditLog';
   targetId?: string | null;
   /** A stable, non-content label — an email or an id, never profile free text. */
   targetLabel?: string | null;
@@ -72,37 +84,24 @@ export type AuditEntry = {
  * compute a different digest. It must never be a character that can appear in
  * a field, or two different rows could seal identically.
  *
- * `scripts/seed-admin.mjs` duplicates this value; the two must agree.
+ * There is now exactly ONE implementation, in `seal.mjs`. It is plain ESM so
+ * that standalone scripts (seed-admin, audit-reseal) import the same bytes
+ * rather than re-deriving them; the previous hand-copied duplicate disagreed
+ * on this very character and silently produced unverifiable rows.
  */
-export const SEAL_SEPARATOR = '\u001f';
+export { SEAL_SEPARATOR };
 
 /**
  * Seal a row so tampering is detectable even by someone with database access.
- * The key lives in the environment, not the database — a seal computed with a
- * key the attacker also holds proves nothing.
+ *
+ * Keyed with AUDIT_SEAL_SECRET, deliberately NOT JWT_SECRET. Those two have
+ * opposite rotation profiles: the session secret should be rotatable at any
+ * time, and especially during an incident — which is exactly when the audit
+ * trail must keep verifying. Sharing one key made "rotate sessions" and
+ * "destroy audit integrity" the same operation.
  */
-function seal(entry: {
-  actorEmail: string;
-  action: string;
-  targetType: string;
-  targetId: string | null;
-  metadata: string | null;
-  createdAtIso: string;
-}): string {
-  return createHmac('sha256', env().JWT_SECRET)
-    .update(
-      [
-        entry.actorEmail,
-        entry.action,
-        entry.targetType,
-        entry.targetId ?? '',
-        entry.metadata ?? '',
-        entry.createdAtIso,
-      ].join(SEAL_SEPARATOR),
-      'utf8',
-    )
-    .digest('hex');
-}
+// Sealing itself lives in ./seal.ts (key ring) over shared/seal-core.mjs
+// (cryptography). Nothing in this file computes an HMAC.
 
 /**
  * Structural, not `PrismaClient`: the exported client is `$extends`-wrapped
@@ -136,10 +135,13 @@ export async function auditAppend(entry: AuditEntry, tx: Tx = prisma): Promise<v
       targetLabel: entry.targetLabel ?? null,
       supportGrantId: entry.supportGrantId ?? null,
       metadata,
-      ip: entry.ip ?? null,
-      userAgent: entry.userAgent?.slice(0, 300) ?? null,
+      ip: entry.ip ?? entry.actor.ip ?? null,
+      userAgent: (entry.userAgent ?? entry.actor.userAgent)?.slice(0, 300) ?? null,
       createdAt,
-      seal: seal({
+      // Spread, so seal / sealKeyId / sealVersion always travel together. A
+      // row carrying a seal without the id of the key that made it is
+      // unverifiable after the first rotation.
+      ...sealRow({
         actorEmail: entry.actor.email,
         action: entry.action,
         targetType: entry.targetType,
@@ -149,6 +151,129 @@ export async function auditAppend(entry: AuditEntry, tx: Tx = prisma): Promise<v
       }),
     },
   });
+}
+
+/**
+ * Has the one-time re-seal finished?
+ *
+ * Read from AppConfig.auditResealedAt rather than by looking for the
+ * 'audit.resealed' attestation row: a crash between the final batch and the
+ * attestation would leave correct data with no attestation, and treating that
+ * as "not finished" is the wrong answer in the wrong direction.
+ *
+ * Memoised for 60s — it is consulted once per audit page render and changes
+ * at most once in the lifetime of an install.
+ */
+let backfillCache: { value: boolean; at: number } | null = null;
+async function isBackfillComplete(): Promise<boolean> {
+  if (backfillCache && Date.now() - backfillCache.at < 60_000) return backfillCache.value;
+  const cfg = await prisma.appConfig.findUnique({
+    where: { id: 'singleton' },
+    select: { auditResealedAt: true },
+  });
+  const value = cfg?.auditResealedAt != null;
+  backfillCache = { value, at: Date.now() };
+  return value;
+}
+
+export type AuditSealSummary = {
+  total: number;
+  valid: number;
+  invalid: number;
+  unknownKey: number;
+  needsMigration: number;
+  byKeyId: Array<{ sealKeyId: string; count: number }>;
+  currentKeyId: string;
+  rolloutOpen: boolean;
+  backfillComplete: boolean;
+};
+
+/**
+ * Whole-table seal census.
+ *
+ * byKeyId is a groupBy served by the sealKeyId index and costs zero HMACs. The
+ * status counts need one HMAC per row, so they come from a keyset-paginated
+ * scan memoised for 60s. An HMAC over ~200 bytes is about a microsecond, so
+ * 100k rows is ~0.1s once a minute on a page nobody loads in a loop.
+ */
+let summaryCache: { value: AuditSealSummary; at: number } | null = null;
+
+export async function auditSealSummary(): Promise<AuditSealSummary> {
+  if (summaryCache && Date.now() - summaryCache.at < 60_000) return summaryCache.value;
+
+  const ring = sealKeyRing();
+  const backfillComplete = await isBackfillComplete();
+
+  const grouped = await prisma.auditLog.groupBy({
+    by: ['sealKeyId'],
+    _count: { _all: true },
+  });
+
+  const counts = { valid: 0, invalid: 0, unknownKey: 0, needsMigration: 0 };
+  let total = 0;
+  let cursor: string | undefined;
+
+  for (;;) {
+    const page: Array<{
+      id: string;
+      actorEmail: string;
+      action: string;
+      targetType: string;
+      targetId: string | null;
+      metadata: string | null;
+      createdAt: Date;
+      seal: string;
+      sealKeyId: string;
+      sealVersion: number;
+    }> = await prisma.auditLog.findMany({
+      take: 1000,
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      orderBy: { id: 'asc' },
+      select: {
+        id: true, actorEmail: true, action: true, targetType: true, targetId: true,
+        metadata: true, createdAt: true, seal: true, sealKeyId: true, sealVersion: true,
+      },
+    });
+    if (page.length === 0) break;
+
+    for (const r of page) {
+      total++;
+      const status = verifySealedRow(ring, backfillComplete, {
+        ...rowToMaterial(r),
+        seal: r.seal,
+        sealKeyId: r.sealKeyId,
+        sealVersion: r.sealVersion,
+      });
+      if (status === 'valid') counts.valid++;
+      else if (status === 'invalid') counts.invalid++;
+      else if (status === 'needs-migration') counts.needsMigration++;
+      else counts.unknownKey++;
+    }
+
+    const last = page[page.length - 1];
+    if (!last) break;
+    cursor = last.id;
+    if (page.length < 1000) break;
+  }
+
+  const value: AuditSealSummary = {
+    total,
+    ...counts,
+    byKeyId: grouped
+      .map((g) => ({ sealKeyId: g.sealKeyId, count: g._count._all }))
+      .sort((a, b) => b.count - a.count),
+    currentKeyId: ring.current.id,
+    rolloutOpen: ring.rolloutOpen,
+    backfillComplete,
+  };
+  summaryCache = { value, at: Date.now() };
+  return value;
+}
+
+/** Drop the memoised census — called by audit:reseal after it writes. */
+export function invalidateSealCaches(): void {
+  summaryCache = null;
+  backfillCache = null;
 }
 
 export type AuditRow = {
@@ -161,6 +286,9 @@ export type AuditRow = {
   targetLabel: string | null;
   metadata: string | null;
   createdAt: Date;
+  sealKeyId: string;
+  sealStatus: SealStatus;
+  /** Kept so callers that only care "is this row trustworthy" read naturally. */
   sealValid: boolean;
 };
 
@@ -181,31 +309,50 @@ export async function auditList(options: {
     take: Math.min(options.limit ?? 100, 500),
   });
 
-  return rows.map((r) => ({
-    id: r.id,
-    actorEmail: r.actorEmail,
-    actorRole: r.actorRole,
-    action: r.action,
-    targetType: r.targetType,
-    targetId: r.targetId,
-    targetLabel: r.targetLabel,
-    metadata: r.metadata,
-    createdAt: r.createdAt,
-    sealValid:
-      r.seal ===
-      seal({
-        actorEmail: r.actorEmail,
-        action: r.action,
-        targetType: r.targetType,
-        targetId: r.targetId,
-        metadata: r.metadata,
-        createdAtIso: r.createdAt.toISOString(),
-      }),
-  }));
+  const ring = sealKeyRing();
+  const backfillComplete = await isBackfillComplete();
+
+  return rows.map((r) => {
+    const status = verifySealedRow(ring, backfillComplete, {
+      ...rowToMaterial(r),
+      seal: r.seal,
+      sealKeyId: r.sealKeyId,
+      sealVersion: r.sealVersion,
+    });
+    return {
+      id: r.id,
+      actorEmail: r.actorEmail,
+      actorRole: r.actorRole,
+      action: r.action,
+      targetType: r.targetType,
+      targetId: r.targetId,
+      targetLabel: r.targetLabel,
+      metadata: r.metadata,
+      createdAt: r.createdAt,
+      sealKeyId: r.sealKeyId,
+      sealStatus: status,
+      sealValid: status === 'valid',
+    };
+  });
 }
 
-/** How many rows fail seal verification — surfaced on the dashboard. */
+/**
+ * How many rows fail verification — the dashboard alarm.
+ *
+ * Deliberately NOT derived from auditList(). That caps at 500 rows and the
+ * oldest rows are the ones most likely to be bad, so a table of any size would
+ * report zero: a permanently green light measuring nothing.
+ *
+ * 'unknown-key' counts as tampered. It has to: migration 3 narrows the UPDATE
+ * trigger to permit rewriting (seal, sealKeyId), which means an attacker with
+ * database access can set every row's sealKeyId to 16 random hex characters. If
+ * that read as merely "unrecognised" the alarm would go to zero using exactly
+ * the write the backfill needs. It is suppressed only while a verify-only slot
+ * is configured — a declared rotation window that an operator opted into.
+ *
+ * 'needs-migration' never counts: those rows are honestly unmigrated.
+ */
 export async function auditTamperCount(): Promise<number> {
-  const rows = await auditList({ limit: 500 });
-  return rows.filter((r) => !r.sealValid).length;
+  const s = await auditSealSummary();
+  return s.invalid + (s.rolloutOpen ? 0 : s.unknownKey);
 }

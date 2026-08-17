@@ -29,10 +29,10 @@ export async function POST(req: Request) {
     // 404 rather than 403: a non-admin should not learn this route exists.
     if (!ctx) return fail(404, 'Not found.');
 
+    // Recorded on the audit row rather than discarded. auditIp() already
+    // refuses to return anything it cannot vouch for.
     const { ip, userAgent } = await requestContext();
-    const actor = { ...ctx.actor };
-    void ip;
-    void userAgent;
+    const actor = { ...ctx.actor, ip, userAgent };
 
     const { kind, targetId, reason } = parsed.data;
 

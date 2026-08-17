@@ -11,9 +11,8 @@
  * each other through the console, where the action is audit-logged.
  */
 import { createRequire } from 'node:module';
-import { createHmac } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,6 +25,23 @@ if (existsSync(envPath)) {
     const m = /^([A-Z_][A-Z0-9_]*)\s*=\s*"?([^"]*)"?\s*$/.exec(line.trim());
     if (m && m[1] && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
   }
+}
+
+// pathToFileURL, not a raw path: on Windows 'd:/...' is read as a URL scheme
+// by the ESM loader and throws ERR_UNSUPPORTED_ESM_URL_SCHEME.
+const core = await import(pathToFileURL(join(webDir, 'shared/seal-core.mjs')).href);
+
+// The seal key must be right BEFORE anything is written. AuditLog is
+// append-only: a row sealed with the wrong key shows as tampered forever and
+// there is no correcting it.
+const sealEnv = core.inspectSealEnv(process.env);
+if (sealEnv.problems.length > 0) {
+  console.error(
+    '\n  Refusing to seed:\n  - ' +
+      sealEnv.problems.join('\n  - ') +
+      '\n\n  The audit row this script writes would be unverifiable forever.\n',
+  );
+  process.exit(1);
 }
 
 const require = createRequire(join(webDir, 'package.json'));
@@ -72,17 +88,10 @@ try {
     } else if (user.role === 'admin') {
       console.log(`\n  ${email} is already an admin. Nothing to do.\n`);
     } else {
-      // Must match seal() in src/lib/admin/audit.ts byte for byte. This script
-      // runs standalone at deploy time and cannot import the TypeScript module,
-      // so the six fields and their order are duplicated here deliberately —
-      // an unsealed row would show as tampered on the audit page forever.
-      // Must equal SEAL_SEPARATOR in src/lib/admin/audit.ts. U+001F is
-      // invisible, so both sides spell it as an escape rather than a literal.
-      const SEAL_SEPARATOR = '\u001f';
-      const sealRow = (actorEmail, action, targetType, targetId, metadata, createdAtIso) =>
-        createHmac('sha256', process.env.JWT_SECRET ?? '')
-          .update([actorEmail, action, targetType, targetId ?? '', metadata ?? '', createdAtIso].join(SEAL_SEPARATOR), 'utf8')
-          .digest('hex');
+      // One implementation, imported — see web/shared/seal-core.mjs. The
+      // previous hand-copied version disagreed with the app about an invisible
+      // separator character and every row it wrote is still flagged.
+      const SEAL_KEY_ID = core.keyIdFor(sealEnv.current);
 
       await prisma.$transaction(async (tx) => {
         await tx.appConfig.update({
@@ -107,10 +116,16 @@ try {
             targetLabel: user.email,
             metadata,
             createdAt,
-            seal: sealRow(
-              'cli:seed-admin', 'role.granted', 'user',
-              user.id, metadata, createdAt.toISOString(),
-            ),
+            seal: core.computeSealV1(sealEnv.current, {
+              actorEmail: 'cli:seed-admin',
+              action: 'role.granted',
+              targetType: 'user',
+              targetId: user.id,
+              metadata,
+              createdAtIso: createdAt.toISOString(),
+            }),
+            sealKeyId: SEAL_KEY_ID,
+            sealVersion: core.SEAL_VERSION_V1,
           },
         });
       });
