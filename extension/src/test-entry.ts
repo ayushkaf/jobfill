@@ -14,3 +14,4 @@ export { structureOnly, looksSanitised, MAX_FEEDBACK_HTML } from './engine/sanit
 export { checkScope, scopeOf, refusalReason, partitionBySafety } from './engine/safety';
 export { normaliseHost, permissionPatternFor, isBuiltinHost, BUILTIN_HOSTS } from './shared/host';
 export { planReconcile, scriptIdFor, hostFromScriptId } from './sites/reconcile';
+export { rootOf, labelFor, ariaLabelledBy, resolveQuestionText, optionLabelFor, cleanText } from './adapters/labels';

@@ -1,5 +1,14 @@
 import type { QuestionBlock, QuestionKind } from '../shared/types';
 import { checkScope } from '../engine/safety';
+import {
+  ariaLabelledBy,
+  cleanText,
+  labelFor,
+  optionLabelFor,
+  questionTextAbove,
+  resolveQuestionText,
+  wrappingLabel,
+} from './labels';
 
 /**
  * Everything JobFill assumes about SEEK's markup lives in this file.
@@ -47,82 +56,6 @@ const IGNORED_INPUT_TYPES = new Set([
   'hidden', 'submit', 'button', 'reset', 'image', 'file', 'password',
 ]);
 
-function cleanText(value: string | null | undefined): string {
-  return (value ?? '').replace(/\s+/g, ' ').replace(/\s*\*\s*$/, '').trim();
-}
-
-/** Text of a <label for="id">, if one points at this control. */
-function labelFor(doc: Document, el: Element): string {
-  const id = el.getAttribute('id');
-  if (!id) return '';
-  // Escape the id: SEEK generates ids containing ':' which breaks querySelector.
-  const escaped = (window.CSS?.escape ?? ((s: string) => s.replace(/[^\w-]/g, '\\$&')))(id);
-  return cleanText(doc.querySelector(`label[for="${escaped}"]`)?.textContent);
-}
-
-/** Text of the elements named by aria-labelledby. */
-function ariaLabelledBy(doc: Document, el: Element): string {
-  const ids = el.getAttribute('aria-labelledby');
-  if (!ids) return '';
-  return cleanText(
-    ids
-      .split(/\s+/)
-      .map((id) => doc.getElementById(id)?.textContent ?? '')
-      .join(' '),
-  );
-}
-
-/** Walk up for a wrapping <label>. */
-function wrappingLabel(el: Element): string {
-  const label = el.closest('label');
-  return label ? cleanText(label.textContent) : '';
-}
-
-/**
- * Last resort: the nearest preceding text node above the control.
- *
- * Used when a portal renders a question as a bare <div> above an unlabelled
- * input. Bounded to a few hops so it cannot wander into unrelated copy.
- */
-function questionTextAbove(el: Element): string {
-  let node: Element | null = el;
-  for (let hop = 0; hop < 4 && node; hop += 1) {
-    let sibling = node.previousElementSibling;
-    while (sibling) {
-      const text = cleanText(sibling.textContent);
-      if (text.length > 8 && text.length < 400) return text;
-      sibling = sibling.previousElementSibling;
-    }
-    node = node.parentElement;
-  }
-  return '';
-}
-
-/** Resolve the question text for a control, most reliable strategy first. */
-function resolveQuestionText(doc: Document, control: Element, container: Element): string {
-  const fromLegend = cleanText(container.querySelector(':scope > legend')?.textContent);
-  if (fromLegend) return fromLegend;
-
-  return (
-    ariaLabelledBy(doc, control) ||
-    labelFor(doc, control) ||
-    wrappingLabel(control) ||
-    cleanText(control.getAttribute('aria-label')) ||
-    cleanText(container.querySelector('legend')?.textContent) ||
-    cleanText(control.getAttribute('placeholder')) ||
-    questionTextAbove(container)
-  );
-}
-
-function optionLabelFor(doc: Document, input: HTMLInputElement): string {
-  return (
-    labelFor(doc, input) ||
-    wrappingLabel(input) ||
-    cleanText(input.getAttribute('aria-label')) ||
-    cleanText(input.value)
-  );
-}
-
 /**
  * Never touch a form that also collects credentials or payment details — a
  * mis-detected question there would be far worse than a missed fill.
@@ -166,7 +99,7 @@ export function findQuestionBlocks(doc: Document): QuestionBlock[] {
     const first = inputs[0];
     if (!first) continue;
 
-    const text = resolveQuestionText(doc, first, fieldset);
+    const text = resolveQuestionText(first, fieldset);
     if (!text) continue;
 
     inputs.forEach((input) => claimed.add(input));
@@ -177,7 +110,7 @@ export function findQuestionBlocks(doc: Document): QuestionBlock[] {
       kind: first.type === 'checkbox' ? 'checkbox' : 'radio',
       container: fieldset as HTMLElement,
       controls: inputs,
-      options: inputs.map((input) => optionLabelFor(doc, input)),
+      options: inputs.map((input) => optionLabelFor(input, { includeValueFallback: true })),
     });
   }
 
@@ -193,9 +126,9 @@ export function findQuestionBlocks(doc: Document): QuestionBlock[] {
     if (!first) continue;
 
     const text =
-      ariaLabelledBy(doc, group) ||
+      ariaLabelledBy(group) ||
       cleanText(group.getAttribute('aria-label')) ||
-      resolveQuestionText(doc, first, group);
+      resolveQuestionText(first, group);
     if (!text) continue;
 
     inputs.forEach((input) => claimed.add(input));
@@ -206,7 +139,7 @@ export function findQuestionBlocks(doc: Document): QuestionBlock[] {
       kind: 'radio',
       container: group as HTMLElement,
       controls: inputs,
-      options: inputs.map((input) => optionLabelFor(doc, input)),
+      options: inputs.map((input) => optionLabelFor(input, { includeValueFallback: true })),
     });
   }
 
@@ -215,7 +148,7 @@ export function findQuestionBlocks(doc: Document): QuestionBlock[] {
     if (claimed.has(select) || isUnsafeForm(select)) continue;
 
     const container = (select.closest('fieldset, [data-testid], div') ?? select) as HTMLElement;
-    const text = resolveQuestionText(doc, select, container);
+    const text = resolveQuestionText(select, container);
     if (!text) continue;
 
     claimed.add(select);
@@ -244,7 +177,7 @@ export function findQuestionBlocks(doc: Document): QuestionBlock[] {
     if (isUnsafeForm(control)) continue;
 
     const container = (control.closest('fieldset, [data-testid], div') ?? control) as HTMLElement;
-    const text = resolveQuestionText(doc, control, container);
+    const text = resolveQuestionText(control, container);
     if (!text) continue;
 
     claimed.add(control);
@@ -261,7 +194,7 @@ export function findQuestionBlocks(doc: Document): QuestionBlock[] {
       container,
       controls: [control],
       options:
-        kind === 'checkbox' || kind === 'radio' ? [optionLabelFor(doc, control as HTMLInputElement)] : [],
+        kind === 'checkbox' || kind === 'radio' ? [optionLabelFor(control as HTMLInputElement, { includeValueFallback: true })] : [],
     });
   }
 
