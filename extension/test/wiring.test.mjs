@@ -1,0 +1,136 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const ext = join(here, '..');
+const src = join(ext, 'src');
+
+/**
+ * WIRING TESTS — the antidote to test theatre.
+ *
+ * Phase 9 shipped a credential rail and a value stripper with 19 passing tests,
+ * and neither module was imported by anything that runs in Chrome. Every
+ * assertion was true and the shipped extension had no rail at all.
+ *
+ * These tests assert reachability from the REAL entry points, and presence in
+ * the BUILT bundle. A future refactor that unhooks a rail fails here rather
+ * than passing quietly.
+ */
+
+/** Follow relative imports from an entry, returning every reachable src file. */
+function importGraph(entryRel) {
+  const seen = new Set();
+  const stack = [resolve(src, entryRel)];
+  while (stack.length) {
+    const file = stack.pop();
+    const candidates = [file, `${file}.ts`, join(file, 'index.ts')];
+    const real = candidates.find((c) => existsSync(c) && statSync(c).isFile());
+    if (!real || seen.has(real)) continue;
+    seen.add(real);
+    const code = readFileSync(real, 'utf8');
+    for (const m of code.matchAll(/from\s+'(\.[^']+)'/g)) {
+      stack.push(resolve(dirname(real), m[1]));
+    }
+  }
+  return seen;
+}
+
+const stripComments = (src_) =>
+  src_.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+const contentGraph = importGraph('content.ts');
+const rel = (f) => f.replace(src, '').split('\\').join('/');
+
+describe('the shipped content script actually reaches the safety rails', () => {
+  test('content.ts transitively imports engine/safety.ts', () => {
+    const hit = [...contentGraph].some((f) => f.endsWith(join('engine', 'safety.ts')));
+    assert.ok(
+      hit,
+      'engine/safety.ts is NOT reachable from content.ts — the credential rail is dead code.\n' +
+        `reachable: ${[...contentGraph].map(rel).join(', ')}`,
+    );
+  });
+
+  test('the built content bundle contains the refusal logic, not just the source tree', () => {
+    const bundle = join(ext, 'dist', 'content.js');
+    assert.ok(existsSync(bundle), 'dist/content.js missing — run npm run build');
+    const code = readFileSync(bundle, 'utf8');
+    // A distinctive string from safety.ts. If the rail is tree-shaken away or
+    // stubbed, this disappears.
+    assert.match(
+      code,
+      /a real job application never needs one/,
+      'the shipped bundle does not contain the credential-refusal message',
+    );
+  });
+
+  test('the adapter delegates to the shared rail rather than keeping its own copy', () => {
+    const raw = readFileSync(join(src, 'adapters', 'seek.ts'), 'utf8');
+    assert.match(raw, /checkScope/, 'seek adapter no longer uses the shared rail');
+    // Strip comments first: the file documents the old broken selector by
+    // quoting it, and a raw grep matches that prose and reports the bug it is
+    // explaining. Same false positive that has bitten every scan in this repo.
+    const seek = stripComments(raw);
+    assert.ok(
+      !/input\[autocomplete\*="cc-"\]/.test(seek),
+      'the old case-sensitive selector is back in the adapter',
+    );
+  });
+});
+
+/** Every .ts under src/, for the repo scans below. */
+function walk(dir, out = []) {
+  for (const e of readdirSync(dir)) {
+    const f = join(dir, e);
+    if (statSync(f).isDirectory()) walk(f, out);
+    else if (f.endsWith('.ts')) out.push(f);
+  }
+  return out;
+}
+const ALL = walk(src);
+
+describe('CQ-1: there are no synthetic clicks anywhere, and never will be', () => {
+  // See docs/PHASE-9-PLAN.md "CLOSED QUESTIONS". The addendum asks for
+  // click-to-open dropdowns; that instruction is overruled and this is what
+  // makes the decision structural rather than a note somebody can miss.
+  const FORBIDDEN = [
+    [/\.click\s*\(/, '.click()'],
+    [/new\s+MouseEvent/, 'new MouseEvent'],
+    [/new\s+PointerEvent/, 'new PointerEvent'],
+    [/new\s+KeyboardEvent/, 'new KeyboardEvent'],
+    [/requestSubmit\s*\(/, 'requestSubmit()'],
+    [/\.submit\s*\(\s*\)/, 'form.submit()'],
+  ];
+
+  test('no source file synthesises a click, a key, or a submit', () => {
+    const offenders = [];
+    for (const f of ALL) {
+      const code = stripComments(readFileSync(f, 'utf8'));
+      for (const [re, label] of FORBIDDEN) {
+        if (re.test(code)) offenders.push(`${rel(f)}: ${label}`);
+      }
+    }
+    assert.deepEqual(
+      offenders,
+      [],
+      'JobFill must never act on a page. See CQ-1 in docs/PHASE-9-PLAN.md before changing this.',
+    );
+  });
+
+  test("fillBlock's contract is synchronous", () => {
+    // An async fillBlock would return a Promise into runFill's synchronous
+    // map, so every non-native block would report `.ok === undefined` and be
+    // silently mislabelled while writes landed out of order.
+    const filler = readFileSync(join(src, 'engine', 'filler.ts'), 'utf8');
+    assert.ok(
+      !/export\s+async\s+function\s+fillBlock/.test(filler),
+      'fillBlock became async — runFill maps it synchronously; see CQ-1',
+    );
+    assert.ok(
+      !/export\s+function\s+fillBlock[^{]*:\s*Promise</.test(filler),
+      'fillBlock now returns a Promise',
+    );
+  });
+});

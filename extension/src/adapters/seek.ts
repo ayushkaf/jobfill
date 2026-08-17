@@ -1,4 +1,5 @@
 import type { QuestionBlock, QuestionKind } from '../shared/types';
+import { checkScope } from '../engine/safety';
 
 /**
  * Everything JobFill assumes about SEEK's markup lives in this file.
@@ -126,14 +127,23 @@ function optionLabelFor(doc: Document, input: HTMLInputElement): string {
  * Never touch a form that also collects credentials or payment details — a
  * mis-detected question there would be far worse than a missed fill.
  */
+/**
+ * Credential/payment refusal for the SEEK adapter.
+ *
+ * Delegates to engine/safety.ts, which is the single implementation. The
+ * version that used to live here was wrong in BOTH directions, proven by probe:
+ *
+ *   - `input[autocomplete*="cc-"]` has no `i` flag, so `autocomplete="CC-NUMBER"`
+ *     did not match and the engine filled alongside a payment field.
+ *   - `input[name*="card" i]` matched `whiteCardHolderName` — a legitimate
+ *     Australian construction-industry screening question — so a real question
+ *     was refused. A rail that cries wolf gets weakened by pressure.
+ *
+ * It also could not see into open shadow roots, and fell back to
+ * `ownerDocument.body` (page-wide) rather than a scoped container.
+ */
 function isUnsafeForm(el: Element): boolean {
-  const form = el.closest('form');
-  const scope = form ?? el.ownerDocument.body;
-  return Boolean(
-    scope.querySelector(
-      'input[type="password"], input[autocomplete*="cc-"], input[name*="card" i], input[name*="cvv" i]',
-    ),
-  );
+  return !checkScope(el).safe;
 }
 
 export function findQuestionBlocks(doc: Document): QuestionBlock[] {

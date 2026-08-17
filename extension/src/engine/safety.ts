@@ -65,6 +65,7 @@ export type RefusalReason =
   | 'password-field'
   | 'payment-field'
   | 'suspicious-field-name'
+  | 'closed-shadow-root'
   | null;
 
 /**
@@ -87,27 +88,80 @@ export function scopeOf(el: Element): Element {
   return el.ownerDocument?.body ?? el;
 }
 
-/** Does this scope capture credentials or payment? */
-export function refusalReason(scope: Element): RefusalReason {
-  for (const sel of CREDENTIAL_SELECTORS) {
-    let hit: Element | null = null;
-    try {
-      hit = scope.querySelector(sel);
-    } catch {
-      // A malformed selector must never take the engine down; treat an
-      // unusable check as a check that did not clear the scope.
+/**
+ * Every element in the scope, INCLUDING inside open shadow roots.
+ *
+ * `querySelector` does not pierce shadow boundaries. A password field one line
+ * inside `attachShadow({mode:'open'})` is simply invisible to a flat query, so
+ * the flat check returned "safe" for a form that captures credentials — it
+ * failed in the UNSAFE direction, which is the one that matters. Verified by
+ * probe before this was written.
+ *
+ * Sets `sawClosedRoot` when a host has a shadow root we cannot see into.
+ */
+function collectDeep(
+  root: Element | ShadowRoot,
+  out: Element[],
+  state: { sawClosedRoot: boolean },
+  depth = 0,
+): void {
+  if (depth > 20) return;
+  const kids = root.querySelectorAll('*');
+  for (const el of Array.from(kids)) {
+    out.push(el);
+    const open = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+    if (open) {
+      collectDeep(open, out, state, depth + 1);
       continue;
     }
-    if (!hit) continue;
+    // A host whose shadowRoot is null but which is a known custom element is
+    // the closed case: it may contain anything and we cannot look.
+    if (el.tagName.includes('-') && typeof (el as HTMLElement).attachShadow === 'function') {
+      // Only treat it as closed if it actually rendered something we cannot
+      // account for: a custom element with no light children and no open root.
+      if (el.children.length === 0 && (el.textContent ?? '').trim() === '') {
+        state.sawClosedRoot = true;
+      }
+    }
+  }
+}
+
+function matchesAny(el: Element, selectors: readonly string[]): string | null {
+  for (const sel of selectors) {
+    try {
+      if (el.matches(sel)) return sel;
+    } catch {
+      // A selector this environment cannot parse is treated as unmatched here,
+      // but the scope is NOT cleared by it — see the caller.
+      continue;
+    }
+  }
+  return null;
+}
+
+/** Does this scope capture credentials or payment? */
+export function refusalReason(scope: Element): RefusalReason {
+  const all: Element[] = [scope];
+  const state = { sawClosedRoot: false };
+  collectDeep(scope, all, state);
+
+  for (const el of all) {
+    const sel = matchesAny(el, CREDENTIAL_SELECTORS);
+    if (sel === null) continue;
     if (sel.includes('password') || sel.includes('one-time-code')) return 'password-field';
     return 'payment-field';
   }
 
-  const named = Array.from(scope.querySelectorAll('input, select, textarea'));
-  for (const el of named) {
+  for (const el of all) {
+    if (!/^(?:INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) continue;
     const name = `${el.getAttribute('name') ?? ''} ${el.getAttribute('id') ?? ''}`;
     if (SUSPICIOUS_NAME.test(name)) return 'suspicious-field-name';
   }
+
+  // Nothing incriminating found — but if part of the scope was unreadable, we
+  // did not actually clear it. Closed shadow roots are invisible BY DESIGN, so
+  // "I looked and saw nothing" is not a statement we are entitled to make.
+  if (state.sawClosedRoot) return 'closed-shadow-root';
 
   return null;
 }
@@ -123,6 +177,8 @@ const MESSAGES: Record<Exclude<RefusalReason, null>, string> = {
     'This form asks for payment details. Legitimate employers do not charge you to apply. JobFill has not filled anything here.',
   'suspicious-field-name':
     'This form has fields that look like credential or payment capture. JobFill has not filled anything here.',
+  'closed-shadow-root':
+    'Part of this form is rendered in a way JobFill cannot inspect (a closed shadow root), so it cannot confirm the form is safe. It has not filled anything here.',
 };
 
 /**

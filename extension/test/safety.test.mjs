@@ -92,3 +92,95 @@ describe('credential and payment capture is refused', () => {
     assert.equal(refused[0].verdict.reason, 'password-field');
   });
 });
+
+/**
+ * Regression pins for the two live bugs found by probing the SHIPPED bundle
+ * during the Phase 9 attack review. Both were in `isUnsafeForm`, the only rail
+ * that actually executed in Chrome, and it failed in BOTH directions at once.
+ */
+describe('the live rail fails in neither direction (pinned)', () => {
+  const mount = (html) => {
+    const dom = new JSDOM(html, { url: 'https://www.seek.com.au/job/1/apply' });
+    const { window } = dom;
+    for (const n of ['window','document','HTMLElement','HTMLInputElement','HTMLTextAreaElement',
+                     'HTMLSelectElement','Event','MutationObserver','CSS','Node']) {
+      globalThis[n] = window[n] ?? window;
+    }
+    globalThis.window = window;
+    globalThis.document = window.document;
+    return window.document;
+  };
+
+  test('FALSE NEGATIVE pin: uppercase autocomplete is still a payment field', () => {
+    // Was: `input[autocomplete*="cc-"]` with no `i` flag, so CC-NUMBER slipped
+    // through and the engine offered blocks on a form capturing a card.
+    const doc = mount(`<form>
+      <fieldset><legend>Police check?</legend>
+        <input type=radio name=p value=Yes><label>Yes</label></fieldset>
+      <input autocomplete="CC-NUMBER" name="x"></form>`);
+    assert.equal(lib.findQuestionBlocks(doc).length, 0, 'filled alongside a payment field');
+  });
+
+  test('FALSE POSITIVE pin: a White Card question stays fillable', () => {
+    // Was: `input[name*="card" i]` matched `whiteCardHolderName`, refusing a
+    // legitimate Australian construction screening question.
+    const doc = mount(`<form>
+      <fieldset><legend>Do you hold a White Card?</legend>
+        <input type=radio name=w value=Yes><label>Yes</label></fieldset>
+      <input type=text name="whiteCardHolderName"></form>`);
+    assert.ok(lib.findQuestionBlocks(doc).length > 0, 'refused a legitimate question');
+  });
+});
+
+describe('shadow roots cannot hide a credential field', () => {
+  test('an OPEN shadow root is traversed', () => {
+    // querySelector does not pierce shadow boundaries, so the flat check
+    // returned safe:true for a form capturing a password — it failed UNSAFE.
+    const dom = new JSDOM(`<form id=f>
+      <label for=q>Years of experience?</label><input id=q>
+      <div id=host></div></form>`);
+    const doc = dom.window.document;
+    doc.getElementById('host')
+      .attachShadow({ mode: 'open' })
+      .innerHTML = '<input type="password" name="pw">';
+
+    const v = lib.checkScope(doc.getElementById('q'));
+    assert.equal(v.safe, false, 'a password in an open shadow root was invisible');
+    assert.equal(v.reason, 'password-field');
+  });
+
+  test('a payment field nested two shadow roots deep is still found', () => {
+    const dom = new JSDOM(`<form id=f><label for=q>Experience?</label><input id=q>
+      <div id=outer></div></form>`);
+    const doc = dom.window.document;
+    const outer = doc.getElementById('outer').attachShadow({ mode: 'open' });
+    outer.innerHTML = '<div id=inner></div>';
+    outer.getElementById('inner')
+      .attachShadow({ mode: 'open' })
+      .innerHTML = '<input autocomplete="cc-number">';
+
+    const v = lib.checkScope(doc.getElementById('q'));
+    assert.equal(v.safe, false, 'nested shadow root hid a payment field');
+  });
+
+  test('a CLOSED shadow root makes the scope unverifiable, not safe', () => {
+    // Closed roots are invisible by design. "I looked and saw nothing" is not
+    // a statement we are entitled to make, so the scope is skipped and the
+    // panel says why.
+    const dom = new JSDOM(`<form id=f><label for=q>Experience?</label><input id=q>
+      <x-widget></x-widget></form>`);
+    const doc = dom.window.document;
+    doc.querySelector('x-widget').attachShadow({ mode: 'closed' });
+
+    const v = lib.checkScope(doc.getElementById('q'));
+    assert.equal(v.safe, false, 'an unreadable scope was reported as safe');
+    assert.equal(v.reason, 'closed-shadow-root');
+    assert.match(v.message, /cannot inspect/i);
+  });
+
+  test('an ordinary form with no shadow DOM is still allowed', () => {
+    const dom = new JSDOM('<form><label for=q>Experience?</label><input id=q></form>');
+    const v = lib.checkScope(dom.window.document.getElementById('q'));
+    assert.equal(v.safe, true, 'false refusal on a plain form');
+  });
+});
