@@ -62,6 +62,9 @@ model User {
 
   // Anthropic key for AI drafting (Phase 5). Encrypted at rest with ENCRYPTION_KEY.
   anthropicKeyEnc String?
+  enabledSites    EnabledSite[]
+  adapterFeedback AdapterFeedback[]
+
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -387,6 +390,12 @@ model AppConfig {
   /// backfill DECLINED to re-seal — i.e. one that did not verify — and it
   /// reads red forever rather than "not migrated yet".
   auditResealedAt DateTime?
+
+  /// Bumped ONLY from lib/admin/sites.ts, on an admin policy change.
+  /// A user disabling their own site must never take a write lock on this
+  /// row — it also carries roleMutex, and an extension-token holder looping
+  /// on it would contend with the at-least-one-admin invariant transaction.
+  sitePolicyVersion Int @default(0)
 }
 
 /// Append-only record of every admin action.
@@ -644,4 +653,124 @@ model MailThrottle {
 
   @@index([emailHash, kind, createdAt])
   @@index([createdAt])
+}
+
+// ===========================================================================
+// Phase 9 — universal site engine
+// ===========================================================================
+
+/// One HOST that one user explicitly enabled, in a Chrome permission dialog.
+///
+/// `host` is the EXACT hostname the dialog named — no `www.` strip, no
+/// subdomain widening — because the granted permission pattern is derived from
+/// this column. `https://*.myworkdayjobs.com/*` would be every Workday tenant
+/// on the internet from a single consent, and `https://*.smartrecruiters.com/*`
+/// every customer careers portal. One consent, one host.
+model EnabledSite {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Lowercase, punycode. Normalised by one shared implementation so the key
+  /// the extension sends and the key the server stores cannot diverge.
+  host   String
+  /// "enabled" | "disabled". Not a CHECK constraint: Prisma does not model
+  /// those, so migrate diff would go permanently non-empty and redden the
+  /// drift gate — the same reasoning already recorded on AuditLog.sealKeyId.
+  status String @default("enabled")
+
+  /// NULL means detection-only: outline yes, TRANSMIT never, fill never.
+  /// Cleared on re-enable, so disable/re-enable cannot be used as a one-click
+  /// way to skip the detection-only first run.
+  verifiedAt DateTime?
+  /// Which engine contract the user confirmed against. An extension update
+  /// compares it and demotes the site back to detection-only if it moved —
+  /// a consent given to v1 does not authorise a later, more capable filler.
+  verifiedEngine Int @default(0)
+
+  disabledAt DateTime?
+
+  /// Per-day feedback throttle, kept on the row so it cannot be evaded by
+  /// re-enabling and cannot contend on a global counter.
+  feedbackDayKey   String?
+  feedbackDayCount Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, host])
+  @@index([userId, status])
+  @@index([host])
+}
+
+/// Platform-wide policy for ONE host. The host IS the primary key, so a ban
+/// cannot be shadowed by a second row.
+///
+/// Deliberately has NO userId: a nullable userId inside a unique index counts
+/// distinct-per-NULL on both engines, so "exactly one global row per host"
+/// would not actually be enforced.
+///
+/// Deliberately has NO proposedByUserId either. A DEFAULT-tier read of this
+/// table keyed by host would answer "who was the first person to enable
+/// acme-careers.com" — precisely the disclosure that EnabledSite.host is
+/// SUPPORT-tier in order to price.
+model SiteAdapterConfig {
+  host   String @id
+  /// "user-verified" | "global" | "disabled"
+  status String @default("user-verified")
+
+  /// JSON object with a closed key set, ADMIN-AUTHORED ONLY. Never writable
+  /// from /api/ext/*. Stored as String rather than Json because the schema is
+  /// kept SQLite-compatible; AuditLog.metadata sets the precedent.
+  overrides String @default("{}")
+  version   Int    @default(1)
+
+  verifiedUserCount Int       @default(0)
+  promotedAt        DateTime?
+  promotedByEmail   String?
+  disabledReason    String?
+  disabledByEmail   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, updatedAt])
+}
+
+/// One structure-only report from the "this looks wrong" button.
+model AdapterFeedback {
+  id   String @id @default(cuid())
+  host String
+
+  /// SetNull, not Cascade: the queue entry is structural, carries no user
+  /// content, and is still useful after the reporter deletes their account.
+  ///
+  /// Named reporterUserId rather than userId ON PURPOSE. NEVER_FIELDS is
+  /// flattened to bare field names and the boundary test greps `<name>: true`
+  /// across the repo, so tiering a column literally called `userId` as NEVER
+  /// would ban `userId: true` everywhere and break three existing selects.
+  reporterUserId String?
+  reporter       User?   @relation(fields: [reporterUserId], references: [id], onDelete: SetNull)
+
+  /// "missed" | "wrong_label" | "not_a_question"
+  kind String @default("missed")
+
+  /// Validated, re-serialised structure tree. Never raw page HTML.
+  skeleton     String
+  skeletonHash String
+  /// Closed set, comma-joined — which sanitiser tripwires fired on receipt.
+  sanitiserFlags String  @default("")
+  quarantined    Boolean @default(false)
+
+  occurrences Int    @default(1)
+  /// "open" | "actioned" | "dismissed"
+  status      String @default("open")
+
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@unique([host, skeletonHash])
+  @@index([status, lastSeenAt])
+  @@index([host, status])
+  @@index([lastSeenAt])
 }
