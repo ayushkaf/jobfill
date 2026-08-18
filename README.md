@@ -21,6 +21,17 @@ File uploads are likewise never automated — browsers forbid scripted writes to
 that is a feature. The extension instead names which resume to pick and lets SEEK's own saved-resume
 picker do the rest.
 
+## Screenshots & demo
+
+<!-- Add a GIF of the extension detecting and filling a real application form. -->
+_TODO: demo GIF — detection and fill on a live job application_
+
+<!-- Add a still of the review panel listing filled vs needs-you answers. -->
+_TODO: screenshot — review panel_
+
+<!-- Add a still of the admin console: audit trail and privacy lens. -->
+_TODO: screenshot — admin console and sealed audit trail_
+
 ## Status
 
 | Phase | Scope | State |
@@ -33,7 +44,25 @@ picker do the rest.
 | 6 | Docker, SMTP, production hardening | **done** |
 | 7 | AI decision engine (three-layer pipeline) | **done** |
 | 8 | Admin console, audit trail, privacy lens, support view | **done** |
-| 9 | Universal site engine (per-site, user-verified) | **done** |
+| 9 | Universal site engine (per-site, user-verified) | **partial** — see below |
+
+### Phase 9 is not finished, and the status table used to say otherwise
+
+The planning and engine modules for the universal site engine are built and
+unit-tested, but the **service-worker message router was never wired to them**.
+`content.ts` opens every pass with a `siteGate` request; `background.ts` has no
+case for it, so the call fails, the site mode resolves to `off`, and the pass
+stops before discovery. The popup's `listSites`, `finishEnable` and
+`disableSite` messages are not in the `BgRequest` union at all.
+
+**Net effect: the extension performs no fill on any site in its current state.**
+The test suite passes because it exercises the pure planning modules directly
+rather than going through the router.
+
+This is recorded here rather than quietly left in the backlog because the
+status table above previously read **done**, and a reader would reasonably have
+believed it. The per-finding status of everything else is in the resolution
+ledgers at the top of each `docs/PHASE-*` document.
 
 Before deploying, read [docs/EPISTEMICS.md](docs/EPISTEMICS.md) — what is proved, what needs a
 human, and what is unverifiable by design.
@@ -168,3 +197,30 @@ genuinely appears in the profile we sent. That last rule is the most important o
 it is stated four times in the system prompt and enforced a fifth time in code.
 
 Deployment (Docker, nginx, Let's Encrypt) is Phase 6.
+
+## Security
+
+This repository publishes its own adversarial security reviews under
+[`docs/`](docs/) — `PHASE-6`, `PHASE-8` and `PHASE-9`, each with a per-finding
+resolution ledger recording what is fixed, what is open, and where. They are
+included deliberately: a security review is only meaningful if its resolutions
+are visible alongside it.
+
+Notable properties, each enforced rather than asserted:
+
+- **The audit trail is append-only by construction**, in four independent
+  layers: a single-writer module, a Prisma client that rejects `update`/`delete`
+  on `AuditLog` at runtime, a database trigger that blocks them at the engine,
+  and a test that greps the repository and fails the build.
+- **Audit rows are HMAC-sealed** with a key held separately from the session
+  signing key, so an incident can rotate sessions without invalidating the trail.
+- **The review panel lives in a closed shadow root** and accepts only
+  `isTrusted` events, so a host page can neither read the applicant's answers
+  nor drive the panel's controls.
+- **Site policy is enforced server-side**, not only in the extension.
+- **The app refuses to boot in production** on the example secrets shipped in
+  `.env.example`.
+
+## License
+
+Released under the [MIT License](LICENSE). © 2026 Aayush Kafle.

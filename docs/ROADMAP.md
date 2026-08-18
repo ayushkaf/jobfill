@@ -30,7 +30,7 @@ criteria and demo it before starting the next.
 | 6 | Production readiness (Docker, SMTP, proxy, health, backups) | **done** |
 | 7 | AI decision engine ("the brain") | **done** |
 | 8 | Admin console | **done** |
-| 9 | Universal site engine | **done** |
+| 9 | Universal site engine | **partial** — engine built, router unwired |
 
 ---
 
@@ -128,9 +128,11 @@ See `docs/ADDENDUM-2.md` for full detail. Summary:
   `DecisionCache`, learning loop that shrinks AI dependence over time.
 - **8 — Admin console.** ✅ Done. Roles, `AuditLog`, insights dashboard (fill effectiveness, layer
   breakdown, cache hit rate, top unmatched questions), user handling, feature flags.
-- **9 — Universal site engine.** ✅ Done. Any job site via `optional_host_permissions` + explicit per-site
-  user opt-in, generic engine + per-site adapters, detection-only verification pass before first
-  real fill.
+- **9 — Universal site engine.** ⚠️ **Partial.** Designed as: any job site via
+  `optional_host_permissions` + explicit per-site user opt-in, generic engine + per-site adapters,
+  and a detection-only verification pass before the first real fill. The planning and engine
+  modules for all of that are built and unit-tested — but the service-worker message router was
+  never wired to them, so no fill runs on any site. See the Phase 9 note in the root README.
 
 ### Phase 8, as built
 
