@@ -33,7 +33,24 @@ export const updateRuleSchema = z.object({
 // /api/ext/*
 // ---------------------------------------------------------------------------
 
+/**
+ * The host the extension is acting on.
+ *
+ * REQUIRED on every endpoint that receives page content, because the server
+ * resolves the per-site policy from it. The extension's service worker derives
+ * this from `sender.origin` and refuses a page-supplied value outright, so a
+ * content script cannot widen its own reach by claiming to run somewhere else —
+ * see extension/src/background.ts. 253 is the maximum length of a DNS name.
+ */
+export const extHostSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1, 'host is required.')
+  .max(253);
+
 export const learnSchema = z.object({
+  host: extHostSchema,
   question: z.string().trim().min(3, 'Question text is too short.').max(2000),
   answer: answerSchema,
   /** Optional: defaults to the active profile. */
@@ -41,6 +58,7 @@ export const learnSchema = z.object({
 });
 
 export const applicationLogSchema = z.object({
+  host: extHostSchema,
   site: z.string().trim().min(1).max(120),
   jobTitle: z.string().trim().max(300).optional().nullable(),
   jobUrl: z.string().trim().max(2000).optional().nullable(),
@@ -66,6 +84,7 @@ export const applicationLogSchema = z.object({
 });
 
 export const draftSchema = z.object({
+  host: extHostSchema,
   question: z.string().trim().min(3).max(2000),
   profileId: z.string().min(1).optional(),
 });

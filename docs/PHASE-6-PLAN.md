@@ -1,5 +1,87 @@
 # JobFill Phase 6 — Normative Implementation Plan
 
+## Resolution ledger
+
+> This document is the normative plan that resolves `PHASE-6-ATTACKS.md`, an
+> adversarial security review of this codebase. It is published with the status
+> of every step, so it reads as a record of work done rather than as a list of
+> intentions or of live weaknesses. Status verified against the code at commit
+> `e9fd035` (2026-08-18), the head of `master` at publication.
+
+Two things to read first:
+
+- **This file carries no severity-marked findings of its own.** The findings
+  live in `PHASE-6-ATTACKS.md` and are tabulated at the top of that file. What
+  follows is a status per step, and then the places where this plan states a
+  control the code does not actually have — those are listed rather than buried,
+  because a plan that describes a mitigation nobody implemented is exactly the
+  failure this ledger exists to prevent.
+- **The "Environment facts" block immediately below is a snapshot from
+  2026-08-17, before implementation.** Four of its bullets were closed by this
+  plan: `migration_lock.toml` is now committed, `.pg-local/` is ignored,
+  `next.config.mjs` uses `fileURLToPath`, and `web/shared/` exists. Read it as
+  history, not as current state. `docker` is still not installed here, which is
+  the one fact that still holds and still matters — see Step 13.
+
+**Legend** — ✅ Shipped. ◻️ Shipped in a different shape (the plan's mechanism was
+replaced by a simpler one that meets the same requirement). ⚠️ Partly shipped or
+not shipped. Rows cite the file that carries the work.
+
+| Step | What it covers | Status | Where |
+|---|---|---|---|
+| 0 | Decouple the audit seal key from the session key | ✅ Shipped | `web/shared/seal-core.mjs`; `web/src/lib/env.ts:45-59`; `web/src/lib/admin/seal.ts` |
+| 0.0 | Pre-work: migration lock, `.gitignore`, `.gitattributes`, tracing root, `web/shared/` | ✅ Shipped | `web/prisma/migrations/migration_lock.toml`; `.gitignore`; `.gitattributes`; `web/next.config.mjs:11` |
+| 1 | Schema plus migrations 2 and 3 | ✅ Shipped | `web/prisma/migrations/2_audit_seal_key/`, `3_audit_log_seal_rewrite/` |
+| 1.5 | Layer-4 repo scan extension | ⚠️ Not shipped | no such scan in `web/test/`; the risk is structurally contained by a single writer, `web/src/lib/admin/audit.ts:136-160` |
+| 2 | Rewrite `db-invariants.mjs`: no splitter, self-created probe, asserted errors | ✅ Shipped | `web/scripts/db-invariants.mjs:46-47`, `:59-99`, `:152-188` |
+| 2.6 | `postdb:push` hook so a SQLite rebuild cannot leave layer 3 absent | ⚠️ Not shipped | `web/package.json` has no such hook — development machines only |
+| 3 | `audit-reseal.mjs`: dry run by default, CAS writes, attestation row | ✅ Shipped | `web/scripts/audit-reseal.mjs:118-127`, `:271-297` |
+| 4 | Read path and admin UI: four statuses, whole-table census | ✅ Shipped | `web/src/lib/admin/seal.ts:78-98`; `web/src/lib/admin/audit.ts:210-278`, `:364-366` |
+| 5.1 | `inspectEnv` / `formatEnvReport` | ⚠️ Not shipped | `web/src/lib/env.ts` still exposes `env()` only |
+| 5.2 | Eager boot check in `instrumentation.ts` that exits | ⚠️ Not shipped | no `src/instrumentation.ts`, no `src/lib/boot.ts`; a failing configuration surfaces as `config: fail` → 503 at `web/src/app/api/health/route.ts:99-114` |
+| 5.3 | The production ruleset | ⚠️ Partly shipped | shipped: published-placeholder refusal, proxy-token requirement, SMTP host requirement, seal-key rules — `web/src/lib/env.ts:145-204`. Not shipped: the `APP_URL` scheme rule, the absolute-`STORAGE_DIR` rule, the secret-weakness rules, and `requireTLS` in `smtp-driver.ts` |
+| 5.4 | Preflight — Layer 0 | ⚠️ Not shipped | no `scripts/emit-preflight.mjs` and no `preflight.mjs` in the image |
+| 5.5 | `web/scripts/_env.mjs` shared loader | ⚠️ Not shipped | each script still carries its own `.env` reader |
+| 6 | `/api/health` — closed vocabulary, coalesced probes, config check | ✅ Shipped | `web/src/app/api/health/route.ts` |
+| 7 | Client IP, cookies, CSP, security headers | ✅ Shipped | `web/src/lib/net/client-ip.ts`; `web/src/lib/auth/session.ts:50`; `web/src/middleware.ts:48`, `:74-79`; `web/next.config.mjs:24-41` |
+| 8 | Dockerfile and compose | ◻️ Shipped in a different shape | one app container with a migrate-then-verify entrypoint, no `migrator` service — `Dockerfile`; `docker-compose.yml`; `deploy/entrypoint.sh` |
+| 9 | nginx | ⚠️ Partly shipped | shipped: `Host`, `X-Real-IP`, the proxy token, HSTS, the health location, a body-size cap — `docs/DEPLOY.md` §7. Not shipped: `limit_req` and the dedicated AI zone (item 3), the shared header snippet (4), the CORS fallback map (6), the per-location upload limit (7), the AI timeout budget (8), the runner exemption (10), the ACME location (12) |
+| 10 | Postgres parity — the acceptance backbone | ⚠️ Not shipped as code | no `scripts/parity.sh` and no `web/scripts/db-parity.mjs`; what did land is the per-connection UTC pin (`web/scripts/db-invariants.mjs:50-56`) and the Docker-free engine (`web/scripts/pg-local.mjs`). 10.4's transaction hardening was not applied — `web/test/admin.test.mjs:39-50` |
+| 11 | `docs/DEPLOY.md` rewrite | ✅ Shipped | `docs/DEPLOY.md` §1–§12, hard constraints last. One specified sentence is missing — see the list below |
+| 12 | Acceptance runbook | ⚠️ Partly runnable | steps 36–44 need Linux and Docker (Step 13). Several of steps 1–35 name artefacts that were not built — see the list below |
+| 13 | What cannot be verified on this machine | ✅ Still accurate | `docker` is still absent here; every Docker and nginx status in both Phase 6 documents is a file-level reading, not an observation of a running system |
+| 14.3 | Seal material does not cover `targetLabel`, `ip`, `actorRole` | ⚠️ Open — deferred to `sealVersion: 2` | confirmed live: `web/shared/seal-core.mjs:82-91` seals six fields; `web/src/app/(admin)/admin/audit/page.tsx:52` renders `targetLabel`. Insider access is a precondition. Tracked privately |
+| 14.1, 14.2, 14.4, 14.5, 14.6 | Findings declined, with reasoning | ◻️ Declined, reasoning stands | Step 14 below. 14.2's compensating control is the one that did not ship — see 1.5 above |
+
+### Stated here, not present in the code
+
+Listed plainly rather than left for a reader to discover. None of these is a
+remote hole; all are places where this document promises more than the
+repository delivers, which is its own kind of defect.
+
+1. **Step 5.3's `requireTLS` line and most of the production ruleset.**
+   `web/src/lib/mailer/smtp-driver.ts` sets `secure` and nothing else, and the
+   `SMTP_REQUIRE_TLS` variable the rules refer to does not exist.
+2. **Step 5.3's closing paragraph** requires the compose example to match
+   `web/.env.example` on the mail settings. It does not:
+   `deploy/env.compose.example:37-38` still ships `SMTP_PORT=587` with
+   `SMTP_SECURE=true`, the exact contradiction that paragraph exists to prevent.
+3. **Step 1.5's repo scan** — the compensating control cited when Step 14.2
+   declines a required `sealKeyId` — was never written.
+4. **Step 10.1's DEPLOY.md sentence** about never editing an applied migration
+   is not in `docs/DEPLOY.md` §3.
+5. **Step 12 names four artefacts that do not exist**: `npm run audit:status`,
+   `web/scripts/db-parity.mjs`, `preflight.mjs`, and the
+   `--accept-unverifiable` flag. The runbook cannot be executed verbatim; the
+   equivalent checks today are the `audit-reseal` dry run and
+   `node scripts/db-invariants.mjs`.
+6. **Application-layer rate limiting arrived after this plan** and is not
+   described in it: `web/src/lib/net/rate-limit.ts`, wired into
+   `/api/auth/{login,resend,verify}`. It covers part of what Step 9 item 3
+   assigns to nginx; the nginx half, and `/api/ext/*`, remain open.
+
+---
+
 **Status of this document:** this supersedes the five area designs. Where an attack pass proved a design claim false, the corrected fact is used below and the original claim is not repeated. Steps are ordered by dependency; do them in order. Every step ends in an observable check.
 
 **Environment facts verified on this machine (2026-08-17):**

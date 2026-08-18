@@ -1,5 +1,6 @@
 import { authenticateExtDetailed } from '@/lib/ext/tokens';
 import { extFail, extOk, preflight } from '@/lib/ext/cors';
+import { resolveSitePolicy, requireLiveSite } from '@/lib/sites/policy';
 import { prisma } from '@/lib/db';
 import { getActiveProfile, ownsProfile } from '@/lib/profiles';
 import { recordRuleUsage } from '@/lib/answer-rules';
@@ -32,6 +33,16 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return extFail(req, 400, parsed.error.issues[0]?.message ?? 'Invalid request.');
   }
+
+  /**
+   * Stage D3 — the site gate, enforced SERVER-side. Gated on requireLiveSite
+   * rather than requireFillableSite: this endpoint records counters about a
+   * finished pass and carries no page content, so a detection-only session is
+   * still entitled to log one.
+   */
+  const policy = await resolveSitePolicy(identity.userId, parsed.data.host);
+  const gate = requireLiveSite(policy);
+  if (!gate.allowed) return extFail(req, gate.status, gate.message, gate.code);
 
   let profileId = parsed.data.profileId;
   if (profileId) {

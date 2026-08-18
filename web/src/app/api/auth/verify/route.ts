@@ -5,6 +5,8 @@ import { clearPending, getPending, startSession } from '@/lib/auth/session';
 import { verifySchema } from '@/lib/validation/auth';
 import { ipLimitKey } from '@/lib/net/client-ip';
 import { AUTH_IP_RULE, consumeLimit } from '@/lib/net/rate-limit';
+import { auditIp } from '@/lib/net/client-ip';
+import { AUDIT_ACTIONS, auditAppend } from '@/lib/admin/audit';
 
 export const runtime = 'nodejs';
 
@@ -48,7 +50,7 @@ export async function POST(req: Request) {
 
     const user = await prisma.user.findUnique({
       where: { id: pending.userId },
-      select: { id: true, email: true, emailVerifiedAt: true, disabledAt: true },
+      select: { id: true, email: true, emailVerifiedAt: true, disabledAt: true, role: true },
     });
     if (!user) {
       await clearPending();
@@ -72,6 +74,34 @@ export async function POST(req: Request) {
 
     // Issues a brand-new JWT on every login — that is the rotation requirement.
     await startSession({ userId: user.id, email: user.email });
+
+    /**
+     * An admin reaching an authenticated session is an auditable event.
+     *
+     * AUDIT_ACTIONS.ADMIN_SIGNED_IN was declared in the action vocabulary with
+     * no writer anywhere in the codebase, which is worse than having no entry
+     * at all: a reader auditing the vocabulary would conclude admin sign-ins
+     * were recorded. This is the writer.
+     *
+     * Emitted after the session is minted so it records a sign-in that actually
+     * completed, and deliberately not fatal — a failure to write the trail must
+     * not lock an administrator out of the system they are needed to operate.
+     */
+    if (user.role === 'admin') {
+      try {
+        await auditAppend({
+          actor: { userId: user.id, email: user.email, role: user.role },
+          action: AUDIT_ACTIONS.ADMIN_SIGNED_IN,
+          targetType: 'user',
+          targetId: user.id,
+          targetLabel: user.email,
+          ip: auditIp(req.headers),
+          userAgent: req.headers.get('user-agent'),
+        });
+      } catch (auditErr) {
+        console.error('[jobfill] admin sign-in audit write failed:', auditErr);
+      }
+    }
 
     return ok({ ok: true, next: '/dashboard' });
   } catch (err) {

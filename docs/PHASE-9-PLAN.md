@@ -521,13 +521,80 @@ An optional `npm run verify:chrome` (**not** part of `npm test`) may launch a he
 
 ## 4. FINDINGS LEDGER — every critical and high
 
+> **Read the four paragraphs below as this plan's DISPOSITION, not as a completion
+> report.** Each entry says what Phase 9 decided to do about a finding. Whether
+> that work has landed is a separate question, and the **AS BUILT** table after
+> them answers it entry by entry with the file and line that settles each one.
+> Verified against the working tree at commit `e9fd035`, 2026-08-18. The
+> per-finding resolution ledger for the attack document itself is at the top of
+> `docs/PHASE-9-ATTACKS.md`.
+>
+> **Why the engine entries are currently latent rather than live.** The message
+> router is unwired. `content.ts:47` sends `{ type: 'siteGate' }`, and the
+> `handle()` switch in `extension/src/background.ts:81-149` has no case for it —
+> nor for the popup's `listSites` / `finishEnable` / `disableSite`
+> (`popup/popup.ts:41,96,113,137`). The unknown-request default at
+> `background.ts:150-151` returns `{ ok: false }`, `content.ts:48` resolves the
+> mode to `'off'`, and `planPass('off')` (`engine/detect.ts:71-72`) stops the pass
+> before discovery. Nothing imports `sites/registry.ts` at all. So the extension
+> performs no fill on any site as it stands: anything below whose subject is a
+> running content script is dormant until the router is wired, and wiring it is
+> precisely the moment each entry's status starts to matter.
+
 **Permissions.** C1 SEEK has no `EnabledSite` row → `BUILTIN_HOSTS` resolve to `fill` without a row; `planReconcile` excludes them; popup renders SEEK as "Built in" (C2 §policy, D2). C2 detect is a DOM-write gate → redefined as a **transmission** gate, enforced client and server (D4). C3 caller-supplied origin → sender-derived (D2). C4 `storage.session` in a content script → SW-held cache (D2). C5 pending-intent deadlock → popup-open repair path, 60 s TTL (D2). C6 `getAll()` includes builtins / subsumption / batch atomicity → planReconcile table + one-id-per-call (D2). M: the "`content.ts` still imports `./seek-adapter`" aside is **deleted** — false; the move is committed and the suite is 64 tests. M: "the user can never locally disable SEEK" is **corrected** — Chrome's runtime host-permission UI can withhold a required host permission, so the popup checks `permissions.contains` for the seek patterns and the copy reads "SEEK is built in. Turning it off here stops JobFill acting everywhere you're signed in; to also withhold Chrome's access, use chrome://extensions → Site access."
 
-**Engine.** C1 panel in light DOM → closed shadow root + `isTrusted` (B3). C2 `chrome.*` from a content script → all via SW messages; `permissions.request` only in the popup (D2). C3 page-controlled origin steering a permission request → panel names it as text only (D3). C4 `querySelector` blind to shadow roots → shadow-aware scan; **the "fails in the safe direction" claim is corrected to unsafe** (B2). H async `apply` → **D1**, sync-only, no clicks. H tripwire cancelling trusted submits / `form.submit()` → moot under D1. H `@@unique([domain,userId])` with NULL → no `userId` column; `host` is the PK (C1). H `currentValue` blind to contenteditable → `verify`/`apply` typed as a pair; `currentValue` consults `verify` first (B4).
+**Engine.** C1 panel in light DOM → closed shadow root + `isTrusted` (B3) — **now genuinely closed, and cited rather than asserted:** `extension/src/panel.ts:364-371` mounts the panel into `host.attachShadow({ mode: 'closed' })` on a host element carrying `all: initial`, `panel.ts:40-46 onUserClick()` drops any event whose `isTrusted` is false, and every privileged control is bound through it (`:158, :210, :232, :272, :295, :331, :342`); `removePanel()` (`:120-126`) also clears a legacy light-DOM panel so an upgrade in a long-lived tab cannot leave an unguarded one behind. **This line previously recorded the finding as closed while no `attachShadow` call existed anywhere in `extension/src`** — it asserted a fix instead of citing one, which is why every entry in the AS BUILT table below carries a file and a line. C2 `chrome.*` from a content script → all via SW messages; `permissions.request` only in the popup (D2). C3 page-controlled origin steering a permission request → panel names it as text only (D3). C4 `querySelector` blind to shadow roots → shadow-aware scan; **the "fails in the safe direction" claim is corrected to unsafe** (B2). H async `apply` → **D1**, sync-only, no clicks. H tripwire cancelling trusted submits / `form.submit()` → moot under D1. H `@@unique([domain,userId])` with NULL → no `userId` column; `host` is the PK (C1). H `currentValue` blind to contenteditable → `verify`/`apply` typed as a pair; `currentValue` consults `verify` first (B4) — **NOT LANDED, see the B4 correction below.**
 
 **Safety.** C1 block-container containment → moot under D1. C2 armed window → moot. C3 panel leak → B3. C4 manifest missing `scripting`/popup → D1. H `safety.ts`/`sanitise.ts` already exist → Phase 9 writes diffs; British `sanitise.ts` kept; the single edited pinned assertion (`safety.test.mjs:47`) is named (B1). H `SUSPICIOUS_NAME` deleted → **kept**, plus `CREDENTIAL_TEXT` (B1). H rails unwired → wired at `fillBlock` + a wiring test (A3, B1). H `checkVisibility` does no geometry → rect stubs, gate uses geometry (F1). H A10 combobox undiscoverable → moot under D1; blocks hand-built where needed. H `<option>` text → **not transmitted** (D9).
 
 **Server.** C1 `https://*.<domain>/*` → exact host, no www strip (D2). C2 feedback gated on fillable → `requireLiveSite` (D5). C3 server projection wider than the client's → JSON tree, subset allow-list, contenteditable dropped, tripwire widened (D8, D10, C4). H1 user-chosen bytes in admin labels → registry admits only `status='global'` hosts (C2). H2 `proposedByUserId` DEFAULT-tier → **column deleted** (C1). H3 `sitePolicyVersion` on the `roleMutex` row from unprivileged routes → admin writes only (C1). H4 `isAdminFile` gap → widened (A2). H5 two normalisers + destructive `site_not_enabled` → one `normaliseHost`; only `site_banned` tears down locally (C2, D2). M `parse5` absent → not needed (D8). M SQLite `DATETIME` DDL → Postgres, generated (C1). M `ErrorEvent`/new models untiered → A2 enumeration + C5. M Zod 4 API → `z.strictObject` + `transform/z.NEVER` (C3). M `MAX_FEEDBACK_HTML` slicing and cap mismatch → one shared constant, return `null` not a slice (C4).
+
+**Stage B4 — NOT LANDED. Correcting the record.** B4 is written above as though it were part of the closed set. It is not implemented. There is no `src/content-main.ts`; `content.ts:161` calls `injectStyles(document)` inside `start()` before the gate is ever consulted, and `content.ts:187-189` still run `observer.observe(document.documentElement, { childList: true, subtree: true })` and `void start()` at module scope, so importing the module touches the page and the inertness attack of §F1 has nothing left to assert. `isApplyPage` (`content.ts:159`) also still gates the whole pass on the SEEK path regex, and `engine/highlight.ts:88-94 annotate()` still appends its caption spans into the site's own container rather than into the panel's closed root — the other half of B3. Until B4 lands, read the Engine C1 entry as covering **the panel only**. B4 and the unwired message router named at the top of this section are the two reasons the acceptance runbook in §2 cannot yet be run end to end.
+
+### AS BUILT — verified against the working tree, 2026-08-18, commit `e9fd035`
+
+Every entry above, with what actually exists. ✅ landed · ⚠️ partly landed · ❌ not landed.
+
+| Area | Ledger entry | As built | Where |
+|---|---|---|---|
+| Permissions | C1 builtin SEEK resolves to `fill` without a row | ✅ | `web/src/lib/sites/policy.ts:109-122`; `extension/src/sites/reconcile.ts:69-77`; `extension/src/popup/popup.ts:60-64` |
+| Permissions | C2 detect is a transmission gate, client **and** server | ⚠️ | client half only: `extension/src/engine/detect.ts:63-74`, `:93`; the gate is the first statement of `fill()` at `extension/src/content.ts:47`, pinned by `extension/test/wiring.test.mjs`. `/api/ext/ai/decide`, `/ai/draft` and `/applications/log` import no site policy — the server half is not there |
+| Permissions | C3 origin derived from the sender | ✅ | `extension/src/background.ts:168-177`; `:186-190` refuses a body-supplied host outright |
+| Permissions | C4 no `storage.session` from a content script | ✅ | `extension/src/content.ts:24-26` touches only `chrome.runtime`. The SW-held cache itself is unbuilt because there is no `siteGate` handler to hold it |
+| Permissions | C5 popup-open repair path | ⚠️ | popup side present at `extension/src/popup/popup.ts:84-96`; the `finishEnable` handler it messages does not exist |
+| Permissions | C6 `planReconcile` builtins / exact-string membership / one id per call | ✅ | `extension/src/sites/reconcile.ts:42-51`, `:77`; `extension/src/sites/registry.ts:45-68`; table-tested at `extension/test/reconcile.test.mjs:45-57` |
+| Permissions | M the `./seek-adapter` aside is deleted | ✅ | §0 of this plan; `extension/src/content.ts:1` |
+| Permissions | M SEEK-can-be-locally-disabled copy | ⚠️ | the false copy never shipped; `extension/src/popup/popup.ts:60-64` renders SEEK as built in. The `permissions.contains` re-check for the seek patterns is not implemented |
+| Engine | C1 panel into a closed shadow root + `isTrusted` | ✅ | `extension/src/panel.ts:364-371`, `:40-46`, `:120-126` |
+| Engine | C2 `chrome.*` out of the content script | ✅ | `extension/src/sites/registry.ts:5-19`; `extension/src/popup/popup.ts:130`; asserted in `extension/test/wiring.test.mjs` |
+| Engine | C3 page-controlled origin never reaches `permissions.request` | ✅ | no enable control in `panel.ts`; `extension/src/popup/popup.ts:32`, `:50` derives the host itself |
+| Engine | C4 shadow-aware credential scan | ✅ | `extension/src/engine/safety.ts:102-120`, `:143-165` |
+| Engine | H async `apply` | ✅ by absence | `extension/test/wiring.test.mjs` pins both no click synthesis and `fillBlock`'s synchronous contract |
+| Engine | H tripwire cancelling trusted submits / `form.submit()` | ✅ by absence | same test; CQ-1 below |
+| Engine | H `@@unique([domain,userId])` with NULL | ✅ | `web/prisma/schema.prisma:706-718` — `host` is the PK, there is no `userId` column |
+| Engine | H `currentValue` blind to contenteditable (B4) | ❌ | no `apply`/`verify` pair on `QuestionBlock`; `extension/src/engine/filler.ts:130-148` switches on `block.kind` alone. Inert today only because `fillBlock` writes native controls exclusively |
+| Safety | C1 block containment · C2 armed window | ✅ by absence | D1; `extension/test/wiring.test.mjs` |
+| Safety | C3 panel leak | ⚠️ | panel closed (Engine C1); `extension/src/engine/highlight.ts:88-94` still writes captions into the site's container |
+| Safety | C4 manifest `scripting` + popup | ✅ | `extension/manifest.json`; `extension/build.mjs:12`, `:39`; asserted in `extension/test/wiring.test.mjs` |
+| Safety | H `safety.ts` / `sanitise.ts` already exist | ✅ | §0; British `sanitise.ts` kept, no `sanitize.ts` in the tree |
+| Safety | H `SUSPICIOUS_NAME` kept, plus `CREDENTIAL_TEXT` | ⚠️ | kept and applied at `extension/src/engine/safety.ts:62`, `:158`. `CREDENTIAL_TEXT`, `PAYMENT_TEXT`, `NEVER_FILL_TEXT`, `neverFill()` and `pageRefusal()` are absent, so payment refusal is still scope-local (`:152`) |
+| Safety | H rails wired at `fillBlock` | ⚠️ | wired at the adapter's discovery pass — `extension/src/adapters/seek.ts:78-79` delegates to `checkScope`, reachability pinned by `extension/test/wiring.test.mjs`. NOT at the write chokepoint: `extension/src/engine/filler.ts:63` carries no refusal guard |
+| Safety | H `checkVisibility` does no geometry | ❌ | no visibility rail exists in `extension/src`; the §F1 recipe stands for whoever builds it |
+| Safety | H A10 combobox undiscoverable | ✅ by absence | `extension/src/adapters/generic.ts:178`, `:319` discover ARIA widgets as `needsDisclosure` and never operate them |
+| Safety | H `<option>` text not transmitted | ✅ | `extension/src/engine/sanitise.ts:136` |
+| Server | C1 exact host, no www strip, no wildcard | ✅ | `extension/src/shared/host.ts:78-84`; `web/shared/host.mjs`; `extension/test/wiring.test.mjs` fails the build on a constructed `https://*` |
+| Server | C2 feedback on `requireLiveSite` | ✅ | `web/src/app/api/ext/adapters/feedback/route.ts:86`; `web/src/lib/sites/policy.ts:188` |
+| Server | C3 projection no wider than the client's | ✅ | `web/src/lib/sites/schema.ts:40-47`, `:58-82`; `web/src/lib/sites/skeleton.ts:25-27`, `:96-104` |
+| Server | H1 registry admits only `status='global'` hosts | ❌ | `web/src/lib/admin/daykey.ts:57-66` still carries the hardcoded `KNOWN_SITE_DOMAINS`; neither the widening nor the gate was written |
+| Server | H2 `proposedByUserId` deleted | ✅ | `web/prisma/schema.prisma:706-718` |
+| Server | H3 `sitePolicyVersion` bumped only by admin writes | ✅ | `web/src/lib/admin/sites.ts:77`; `web/src/lib/sites/service.ts:40` only reads it |
+| Server | H4 `isAdminFile` widened | ✅ | `web/test/admin.test.mjs:105-113` — also covers `lib/sites/` |
+| Server | H5 one `normaliseHost`; only `site_banned` tears down | ⚠️ | the twins are corpus-pinned (`web/shared/host-corpus.json`, `extension/test-fixtures/host-corpus.json`, `web/test/host.test.mjs`, `extension/test/host.test.mjs`), but `web/src/lib/admin/daykey.ts:39-47 siteDomainOf` still uses its own regex and no client teardown path exists yet |
+| Server | M `parse5` not needed | ✅ | no HTML parser in `web/`; the transport is the validated tree |
+| Server | M Postgres DDL, generated | ✅ | `web/prisma/migrations/4_phase9_sites/migration.sql` |
+| Server | M `ErrorEvent` / new models tiered | ⚠️ | TIERS rows for the three new models at `web/src/lib/admin/lens.ts:43`, `:50`, `:62`; the dmmf enumeration test and the `ErrorEvent` row are not in place |
+| Server | M Zod 4 API | ✅ | `web/src/lib/sites/schema.ts:19-32` |
+| Server | M `MAX_FEEDBACK_HTML` slicing | ✅ | `extension/src/engine/sanitise.ts:181` returns `null` above the cap instead of slicing |
 
 **Declined, with reasoning.** (a) **D6** — `aiEnabled=false` degrades Layer 2 rather than stopping the engine, against one reading of the addendum; reversible in one line, flagged for the owner. (b) **D1** — guarded clicks are deferred to Phase 10 rather than shipped with a provably-holey interlock; the cost is pure-click dropdowns falling to `needs-you`, which is the inert-by-default answer the brief mandates where the addendum is silent. (c) `/answers/learn` is not site-gated; it writes the user's own profile-scoped row and refusing it discards work a human just did.
 ---

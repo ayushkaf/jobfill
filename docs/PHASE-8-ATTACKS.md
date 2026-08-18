@@ -5,6 +5,97 @@ before any code was written. The final plan in PHASE-8-PLAN.md resolves every
 critical and high finding; this file is kept so each fix is traceable to the
 attack that motivated it.
 
+## Resolution ledger
+
+> This document is an adversarial security review written against this codebase. It is published
+> with the status of every finding so it reads as a record of work done, not as a list of live
+> weaknesses. Status verified against the working tree at commit `e9fd035` (18 August 2026): every
+> ✅ below was re-checked by reading the file cited beside it, and anything that could not be
+> verified says so rather than claiming closure.
+>
+> Findings that are still open are named but not re-explained — the row states the property at
+> risk and nothing about how to reach it. Both of the remaining structural ones require shell or
+> database access to the host, which makes them insider controls rather than remote holes.
+>
+> Statuses: ✅ Fixed · ⚠️ Partly fixed · ⚠️ Open · ➖ Not built (the surface the finding describes
+> was never implemented, so there is nothing to fix).
+
+### Pass 1 — roles, revocation and the audit log
+
+| # | Finding | Severity | Status | Where |
+|---|---------|----------|--------|-------|
+| 1 | Admin login / "no separate weaker path" — password-free route to a session | CRITICAL | ✅ Fixed | `web/src/app/api/auth/register/route.ts:45-62` — Branch 1 issues a decoy pending cookie bound to `decoy-<uuid>`, a subject that fails closed in `/resend` and `/verify` |
+| 1c | └ sub-fix (c): bind the OTP row to the pending cookie | CRITICAL | ⚠️ Open | tracked privately |
+| 1d | └ sub-fix (d): audit row on admin session issuance | CRITICAL | ⚠️ Open | the vocabulary entry exists (`web/src/lib/admin/audit.ts:28`) but nothing writes it |
+| 2 | Last-admin invariant under concurrency | CRITICAL | ✅ Fixed | `web/src/lib/admin/roles.ts:22-41` — one module, `roleMutex` taken first in every mutation, `ACTIVE_ADMIN` requires `emailVerifiedAt`; crossing-demote test at `web/test/admin.test.mjs:414` |
+| 3 | AuditLog immutability / erasing support-view evidence | CRITICAL | ⚠️ Partly fixed | `web/src/lib/db.ts:14-41`, `web/prisma/migrations/1_audit_log_immutable/`, `web/scripts/db-invariants.mjs`, tests at `web/test/admin.test.mjs:117-195`. The `scripts/` lint exemption in `web/.eslintrc.json` is unchanged and the standalone scripts build their own client — tracked privately, insider precondition |
+| 4 | Admin route/page guard coverage | HIGH | ✅ Fixed | `web/src/lib/admin/guard.ts:42-63` — every `page.tsx` under `(admin)` and every `route.ts` under `api/admin` calls the guard as its first await; no `route.ts` exists under `(admin)` and no `'use server'` appears anywhere in `web/src` |
+| 5 | Promotion of unverified accounts / lockout + escalation | HIGH | ✅ Fixed | `web/src/lib/admin/roles.ts:70-71` refuses with `unverified`, `:22-26` keeps a ghost out of the count, `web/scripts/seed-admin.mjs` refuses the same case. The register-reclaim branch is unreachable for an admin row because no unverified account can hold the role |
+| 6 | Force-logout / session revocation | HIGH | ✅ Fixed | `web/src/lib/auth/session.ts:60,84,106-111,150` — `epoch` is in the claims, a token without one fails closed, `getCurrentUser()` compares it, one default in one schema block |
+| 7 | AuditLog hash chain forks under ordinary concurrency | HIGH | ✅ Fixed (chain cut) | Replaced by a per-row HMAC keyed outside the database, which detects edits without requiring an ordering: `web/src/lib/admin/seal.ts`, `web/shared/seal-core.mjs:82-95`, `AuditLog.seal` in `web/prisma/schema.prisma` |
+| 8 | Role-change lock target availability (`AppConfig` singleton) | MEDIUM | ⚠️ Partly fixed | `ensureAppConfig()` exists at `web/src/lib/admin/flags.ts:41-47` but has no caller; the row is created by `web/scripts/seed-admin.mjs:63-66` and by nothing else, and a missing row still falls into the generic 500 rather than a named error |
+| 9 | Disabled-user check coverage on the auth flow | MEDIUM | ✅ Fixed | `web/src/app/api/auth/login/route.ts:83`, `resend/route.ts:38`, `verify/route.ts:61`. In login the check sits **after** password verification on purpose — answering before the credential is proven would be a disabled-account enumeration oracle — and still ahead of `checkSendRate`/`issueOtp`, so a banned account cannot drive the mailer |
+| 10 | Support grant — subject notification and single-grant limit | MEDIUM | ✅ Fixed | `web/src/lib/admin/support.ts:368-380` takes the same `roleMutex` lock inside the grant transaction and counts there; `:430-445` stamps `notifiedAt` / `notifyFailedAt`, surfaced at `web/src/app/(admin)/admin/support/page.tsx:106` |
+| 11 | Unauthorised-response policy and middleware coverage | LOW | ✅ Fixed | One policy in `web/src/lib/admin/guard.ts:42-63`; `/admin` is in `PROTECTED` and inside the matcher at `web/src/middleware.ts:17,115-127` |
+
+### Pass 2 — the privacy boundary
+
+| # | Finding | Severity | Status | Where |
+|---|---------|----------|--------|-------|
+| 12 | Cross-panel re-identification on a small install | CRITICAL | ✅ Fixed | `web/src/lib/admin/aggregates.ts:60-61` — `kFold` is applied per cell, every row type carries its `users` witness, and a sub-floor cell is suppressed rather than zeroed (`web/test/admin.test.mjs:364`) |
+| 13 | `DecisionCache` identifiers and answer-class oracles in DEFAULT tier | CRITICAL | ✅ Fixed | `web/src/lib/admin/lens.ts:120-129` puts `questionHash`, `optionsHash`, `questionText`, `answer` and `reason` in SUPPORT; the only per-row reader in the codebase is `web/src/lib/admin/support.ts:280-291`, behind the lens |
+| 14 | k-anonymity floor is attacker-manufacturable | CRITICAL | ⚠️ Partly fixed | `web/src/lib/admin/ingest.ts:27,62-92` — `K_ANON = 5`, the counter advances on distinct **users** via a per-question salted token, only for `statsEligible` accounts, deduped within the request. Exact `occurrences` / `distinctUsers` / `layer3Count` are still published rather than banded (`aggregates.ts:176-183`) |
+| 15 | `ApplicationLog.userId` alongside DEFAULT-tier `site` / `siteDomain` / `jobUrlHost` | CRITICAL | ✅ Fixed | `web/src/lib/admin/lens.ts:107-119` — all four are SUPPORT with no exception for `site`; the site breakdown is produced inside the aggregate layer and its return type carries no subject key |
+| 16 | Operator view returns `Profile.name` and `ApiToken.label` | HIGH | ✅ Fixed | `web/src/lib/admin/lens.ts:253-300` labels profiles by ordinal and tokens by timestamps; asserted at `web/test/admin.test.mjs:293` |
+| 17 | `openSupportLens` field groups not bound to what is returned | HIGH | ✅ Fixed | `web/src/lib/admin/support.ts:83-91` — the lens is branded and parameterised by group; each reader demands its own group (`:263-320`); the omnibus reader does not exist (`web/test/admin.test.mjs:566`) |
+| 18 | NEVER-tier columns SELECTed to compute DEFAULT-tier derived values | HIGH | ✅ Fixed | Materialised at write time (`writingSampleChars`, `anthropicKeySetAt`, `fileMissingAt`) and read at `web/src/lib/admin/lens.ts:79,153,272-297`; the scan test greps the admin tree for the literals (`web/test/admin.test.mjs:282`) |
+| 19 | `POST /api/ext/errors` — client-controlled strings rendered in the console | HIGH | ✅ Fixed | `web/src/app/api/ext/errors/route.ts:24-30` snaps every field to a closed enum with `.catch()` fallbacks; `narrowSiteDomain` collapses anything outside a shipped constant to `'other'` (`web/src/lib/admin/daykey.ts:56-66`); `extVersion` became an integer `extBuild` |
+| 20 | Unaddressed adjacent capability: admin-issued tokens / impersonation | HIGH | ✅ Fixed | Prohibition enforced by a repo scan: `web/test/admin.test.mjs:312` asserts no admin path mints a token, a session or a password |
+| 21 | Admin-authored `SupportGrant.reason` launders support-view content | MEDIUM | ✅ Fixed | `web/src/lib/admin/support.ts:340-400` — the prose field is gone; a grant carries an enum `category` and an optional length-capped `reference` |
+| 22 | `stats.export` / `audit.export` CSV column allow-list | MEDIUM | ➖ Not built | No export surface exists anywhere in `web/src`; the finding applies to a feature that was never implemented |
+| 23 | Quarantined `QuestionStat` rows store full text | MEDIUM | ✅ Fixed | `web/src/lib/admin/ingest.ts:101,117` — a quarantined row keeps its counters and stores `text: null`, permanently; the goldmine read filters on the index predicate (`aggregates.ts:173`) |
+| 24 | No per-subject audit row for DEFAULT user-detail views | MEDIUM | ✅ Fixed | `web/src/lib/admin/lens.ts:216-222,283-289` — `user.viewed` per subject and `user.searched` recording only query length and result count; `admin.console.access` was dropped |
+| 25 | Support view has no error boundary | MEDIUM | ⚠️ Partly fixed | Readers throw a bare `SupportDenied(reason)` with no cause chain (`web/src/lib/admin/support.ts:93-97`) and finding 18 removed the worst of the payload at source. There is still no `error.tsx` under `web/src/app/(admin)/` — tracked privately |
+| 26 | Subject notification is fire-and-forget and outside the grant transaction | MEDIUM | ✅ Fixed | `web/src/lib/admin/support.ts:430-445` — attempted after commit, outcome recorded on the grant, un-notified grants flagged on the shared list |
+| 27 | Exact-value fingerprints in DEFAULT tier | LOW | ⚠️ Partly fixed | The writing sample is banded, not counted (`web/src/lib/admin/lens.ts:173,297`). `Document.sizeBytes` and `aiContextVersion` remain DEFAULT in the tier table, though no shipped projection emits either |
+| 28 | `QuestionSeen` linkage survives longest for the rarest questions | LOW | ⚠️ Open | `web/scripts/sweep.mjs:124-127` deliberately leaves the table alone; the 14-day sweep named in `PHASE-8-PLAN.md` did not ship. The salt is per question rather than global (`QuestionSeen` in `web/prisma/schema.prisma`), which narrows but does not close it |
+
+### Pass 3 — migrations, ingest and operations
+
+| # | Finding | Severity | Status | Where |
+|---|---------|----------|--------|-------|
+| 29 | Migrations / baseline procedure | CRITICAL | ✅ Fixed | Baseline taken from the database, not the datamodel: `web/prisma/migrations/0_init/migration.sql:6-8` contains `role`, `disabledAt` and `sessionEpoch`, so the recorded baseline and the schema agree |
+| 30 | Ingest hot path / write amplification | CRITICAL | ✅ Fixed | `/api/ext/ai/decide` writes no stats at all; the roll-up is a single coalescing upsert on `/api/ext/applications/log` (`route.ts:83-95`, `web/src/lib/admin/ingest.ts:128`) |
+| 31 | AuditLog immutability / dev–prod parity | CRITICAL | ✅ Fixed | `web/scripts/db-invariants.mjs` is provider-branched and proves the rule by attempting the forbidden writes rather than reading DDL; the test asserts the database refuses, not just the client (`web/test/admin.test.mjs:170`) |
+| 32 | Insights query / unbounded result set | HIGH | ✅ Fixed | The `DecisionCache` groupBy was deleted; the goldmine is a single indexed `findMany({ take: 25 })` over pre-aggregated `QuestionStat` (`web/src/lib/admin/aggregates.ts:171-178`) |
+| 33 | Dashboard cost / caching | HIGH | ✅ Fixed | One `getDashboardSnapshot()` behind a module TTL cache with a refresh bypass and an explicit invalidation hook (`web/src/lib/admin/aggregates.ts:65,230`); the role check stays outside it |
+| 34 | Indexing / query plans | HIGH | ✅ Fixed | Every window filter is a `dayKey` string range (`web/src/lib/admin/aggregates.ts:89,155,208`) against `@@index([dayKey])`, `@@index([userId, dayKey])` and `@@index([siteDomain, dayKey])` in `web/prisma/schema.prisma` |
+| 35 | Backfill / nullable `dayKey` | HIGH | ⚠️ Partly fixed | The permanent health tile shipped (`web/src/lib/admin/aggregates.ts:215`, surfaced as `health.unbackfilledLogs`), so "not backfilled" is distinguishable from "no data". No backfill script exists in `web/scripts/` — tracked privately |
+| 36 | AuditLog hash chain / concurrency | HIGH | ✅ Fixed | Same resolution as finding 7 — the chain was cut in favour of a per-row seal |
+| 37 | AuditLog immutability / deployment reality + future migrations | HIGH | ⚠️ Partly fixed | One `AuditLog` model shipped, and migration 3 defines the single sanctioned escape (a narrow seal-only `UPDATE`) so re-sealing has a legal path. The compose file still connects the app as the database owner (`docker-compose.yml:46`), so the owner caveat stated in the finding stands and is documented rather than denied |
+| 38 | Retention / no scheduler exists | HIGH | ✅ Fixed | `web/scripts/sweep.mjs` with bounded `deleteMany` chunks and a dry-run default, plus a documented crontab line at `docs/DEPLOY.md:152`; the page-view-scaled audit action was removed |
+| 39 | `POST /api/ext/errors` — limiter memory and per-request aggregate | HIGH | ⚠️ Partly fixed | The daily-cap pre-read is gone; the endpoint is one coalescing upsert (`web/src/lib/admin/ingest.ts:213-234`) and the limiter module is bounded (`web/src/lib/net/rate-limit.ts:48`). No limiter is applied to `/api/ext/*` — tracked privately |
+| 40 | Testability / test harness | HIGH | ✅ Fixed | One `test` script — `node test/build-test-bundle.mjs && node --test test/*.test.mjs` in `web/package.json`. The boundary scan reads `lib/admin/` and asserts its own coverage (`web/test/admin.test.mjs:96-110,227`) |
+| 41 | `admin.console.access` dedupe | MEDIUM | ✅ Fixed | The action was dropped from the vocabulary entirely (`web/src/lib/admin/audit.ts:26-55`); presence is no longer recorded, only actions |
+| 42 | `seed:admin` / audit integrity | MEDIUM | ✅ Fixed | One action vocabulary and one seal implementation: the script imports `web/shared/seal-core.mjs` and writes `role.granted` with an explicitly passed context (`web/scripts/seed-admin.mjs:108-125`). There is no `requestContext()` in a CLI path |
+| 43 | Unbounded pagination and export | MEDIUM | ✅ Fixed | Server-side clamps at `web/src/lib/admin/lens.ts:184` (200) and `web/src/lib/admin/audit.ts:318` (500); no export path exists to be unbounded |
+| 44 | Feature flags / availability | MEDIUM | ✅ Fixed | `getFlags()` serves the last good value and falls back to defaults on error, with the fail-open choice written down at the call site (`web/src/lib/admin/flags.ts:68-74`) |
+| 45 | Prisma `groupBy` correctness / over-banned raw SQL | MEDIUM | ✅ Fixed | The panels are one windowed `findMany` folded in JS (`web/src/lib/admin/aggregates.ts:86-92`); no `orderBy: { _count }` remains, so the validation error cannot occur |
+| 46 | Time handling / `REPORT_TZ` and `Intl` | LOW | ⚠️ Partly fixed | The timezone moved into `AppConfig.dayKeyTz` so writer and reader read one stored value (`web/src/lib/admin/flags.ts:23,37`). `dayKeyOf()` still constructs a formatter per call (`web/src/lib/admin/daykey.ts:11-19`) and nothing warns when the stored zone changes under existing keys |
+| 47 | Support grants / write on a read path | LOW | ✅ Fixed | Expiry is evaluated when a grant is next used (`web/src/lib/admin/support.ts:203`); the periodic close lives in `web/scripts/sweep.mjs:74-78`, not on a page render |
+| 48 | Backfill data quality | LOW | ➖ Not built | No backfill script shipped. The split the finding predicts is prevented at source: `siteDomainOf` / `narrowSiteDomain` map only values the app itself ships and write `'other'` for anything else (`web/src/lib/admin/daykey.ts:39-66`) |
+
+### What is still open
+
+Two of the structural items above are open rather than partial, and both were weighed rather than
+missed. The OTP challenge is not yet bound to the pending cookie (1c) and admin session issuance
+writes no audit row (1d); the takeover chain those two hardened against is closed at its source by
+finding 1, so they are hardening rather than repair. The `scripts/` escape from the append-only
+boundary (3), and the seal material's exclusion of `targetLabel`, `ip` and `actorRole`, both
+require shell or database access to the host — they bound what the audit log proves against an
+insider, not what it proves against a remote attacker, and they are recorded in
+`PHASE-6-ATTACKS.md` as the same class of control.
+
 ## Verdict
 
 The privacy machinery is genuinely strong — the frozen-select lens, the branded capability whose only constructor commits an audit row, and the NEVER tier are real structural enforcement. The role, revocation and immutability layer underneath it is not, and it is load-bearing for all of the above.
@@ -17,6 +108,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 
 ### [CRITICAL] Admin login / "no separate weaker path"
 
+**Status: ✅ Fixed** — ledger row 1. Closed at `web/src/app/api/auth/register/route.ts:45-62`: Branch 1 now issues a decoy pending cookie bound to a subject that does not exist, so `/resend` and `/verify` both fail closed. Sub-fixes (c) and (d) below are **open** (ledger rows 1c, 1d) and tracked privately.
+
 **Leak:** `/api/auth/register` Branch 1 mints a PENDING session cookie bound to an existing VERIFIED user's id after zero credential checks. Combined with `/api/auth/resend` (which trusts only that cookie) and `/api/auth/verify` (which calls `startSession` on the cookie's `sub`), there is a complete password-free route to a full session — and after Phase 8, to the admin console. No part of the proposed design touches this.
 
 **Scenario:** Attacker knows the admin's address (it is `ADMIN_EMAIL`, and every audit row and the /admin user list renders emails). 1) `POST /api/auth/register {email:'admin@x.com', password:'anything'}` → register hits Branch 1 (`existing?.emailVerifiedAt`), sends an 'account exists' email to the admin, and calls `startPending({userId: existing.id, email, purpose:'signup'})` — the attacker's browser now holds a signed pending cookie for the ADMIN's user id, having proved nothing. 2) `POST /api/auth/resend` → `getPending()` returns `{adminId,'signup'}` → `issueOtp(adminId,'signup')` mails a live 6-digit code to the admin. 3) `POST /api/auth/verify {code}` → `consumeOtp(adminId,'signup',code)` → on success `startSession({userId: adminId, ...})`. The admin's password is never involved on any step. Security reduces to one emailed 6-digit code — which the attacker has just caused to be sent on demand, and which the 'account exists' email has primed the victim to expect. 25 guesses/hour (5 attempts × 5 codes/hr) is weak on its own; paired with a phish ("reply with the JobFill code") it is a one-message admin takeover. Phase 8 adds `requireAdmin()` reading `role` from the DB, which this attack satisfies because it holds a genuine admin session. The privacy boundary, the lens, the support grant and the audit log are all downstream of an authentication that was bypassed.
@@ -24,6 +117,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 **Fix:** Delete the `startPending(...)` call from register Branch 1 — it serves no purpose (the account exists; the user should log in) and it is the only place a pending cookie is issued without a first factor. Then, in Phase 8: (a) make `startPending` refuse to issue `purpose:'signup'` for a user with `emailVerifiedAt != null`; (b) in `/api/auth/verify`, re-read `role` and refuse to complete an admin session on a challenge whose `purpose !== 'login'`; (c) bind the OTP row to the pending cookie (store a `challengeId` on `OtpCode`, put it in the pending JWT, and require the match in `consumeOtp`) so a code can only be redeemed by the browser that requested it; (d) add an `auth.admin.login` audit row on every successful and failed admin session issuance, so this path would at least be visible.
 
 ### [CRITICAL] Last-admin invariant under concurrency
+
+**Status: ✅ Fixed** — ledger row 2. `web/src/lib/admin/roles.ts:22-41` is the single module, every mutation opens by taking the `roleMutex` row lock, and the count requires a verified, enabled admin. Proven by the crossing-demote test at `web/test/admin.test.mjs:414`.
 
 **Leak:** The bundle ships two mutually exclusive implementations of the ≥1-admin rule. The privacy document's `disableUser` (§4.5) and its promote/demote sibling do `count()` inside `prisma.$transaction` with no lock and assert in a comment that "it is checked INSIDE the transaction so two concurrent demotions cannot both pass." That is false on Postgres under READ COMMITTED (Prisma's default). Only the third document's `AppConfig.roleMutex` version is correct. Whichever file an implementer opens first decides whether the invariant holds.
 
@@ -33,13 +128,27 @@ None of this is unfixable and most of it is small: pick one implementation per i
 
 ### [CRITICAL] AuditLog immutability / erasing support-view evidence
 
+**Status: ⚠️ Partly fixed** — ledger row 3. Layers 2 and 3 are real and tested (`web/src/lib/db.ts:14-41`, `web/prisma/migrations/1_audit_log_immutable/`, `web/scripts/db-invariants.mjs`, `web/test/admin.test.mjs:117-195`). The `scripts/` exemption named below is unchanged. Tracked privately.
+
 **Leak:** All four of the claimed enforcement layers are defeated in the deployment as it actually exists. (1) The Prisma `$extends` guard wraps the client exported from `src/lib/db.ts` — but `.eslintrc.json` already contains `"ignorePatterns": [..., "scripts/"]`, and `scripts/` files construct their own `new PrismaClient()` (the proposed `seed-admin.mjs` does exactly this and writes to `auditLog` with it). Scripts are exempt from every lint rule and every grep test the design proposes. (2) The Postgres `REVOKE UPDATE, DELETE, TRUNCATE … FROM jobfill_app` is a no-op when the app role owns the table, which it does: `prisma migrate deploy` runs as `DATABASE_URL`'s user, so that role owns `AuditLog` and can `DROP TRIGGER`, `ALTER TABLE … DISABLE TRIGGER`, and `DELETE` at will. (3) On SQLite the trigger is never applied at all — the third document decides `prisma/migrations/` is authored for Postgres and SQLite dev keeps using `db:push`, with the SQLite trigger living in `migrations-sqlite/` "purely as documentation". `prisma db push` also rebuilds tables for many changes, which silently drops any trigger that was hand-applied.
 
-**Scenario:** An admin opens a red support view on a user, reads their `workRights`, `expectedSalary` and answer texts, then removes the trace. On SQLite: `sqlite3 prisma/dev.db "DELETE FROM AuditLog WHERE action LIKE 'support%';"` — no trigger has ever existed on that file. On Postgres: `psql $DATABASE_URL -c 'DROP TRIGGER auditlog_no_delete ON "AuditLog"; DELETE FROM "AuditLog" WHERE action LIKE $$support%$$;'` — the REVOKE did not apply to the owner. Or, without leaving the repo, add three lines to `scripts/anything.mjs` using a bare `PrismaClient`: no ESLint rule sees it (`ignorePatterns`), the proposed grep test walks `src/**` only, and the `$extends` guard is not on that client. Worse, the CI test the design offers as proof ("against a scratch SQLite DB, assert `$executeRawUnsafe('DELETE FROM \"AuditLog\"')` rejects") will fail on day one because `db push` never creates the trigger — and the likely 'fix' is to apply the trigger only inside the test, producing a green suite that proves nothing about dev or a SQLite deployment.
+**Scenario:** The property at risk is the one the constraint exists for: an admin who has read a
+user's `workRights`, `expectedSalary` and answer texts under a support view can remove the record
+that they did so. Three separate routes to that outcome are named in the Leak above — the exempt
+`scripts/` tree, the single-role Postgres owner, and the missing SQLite trigger — and each of them
+needs shell or database access to the host, so this bounds what the log proves against an insider
+rather than against a remote caller. The ready-made commands that stood here have been removed;
+publishing an insider-bypass recipe helps nobody, and the finding is worth keeping without it.
+Worse than any of the three, the CI test the design offers as proof ("against a scratch SQLite DB,
+assert `$executeRawUnsafe('DELETE FROM \"AuditLog\"')` rejects") will fail on day one because `db
+push` never creates the trigger — and the likely 'fix' is to apply the trigger only inside the test,
+producing a green suite that proves nothing about dev or a SQLite deployment.
 
 **Fix:** Four concrete changes. (a) Ship the immutability DDL through a mechanism that runs on BOTH providers: put the trigger creation in an idempotent `scripts/apply-db-invariants.mjs` (branching on provider exactly as `set-db-provider.mjs` already does), call it from `predev`, `db:push`, `db:deploy` and `seed:admin`, and have it verify-then-create so a `db push` table rebuild is repaired on the next run. (b) Add a boot-time assertion in `src/lib/db.ts` that probes for the trigger (attempt a rolled-back UPDATE on a synthetic row) and refuses to start — or at minimum logs a red startup banner — if it is absent. (c) Remove `scripts/` from `ignorePatterns` and apply the `auditLog.update|delete|deleteMany|upsert` ban repo-wide including scripts; make `seed-admin.mjs` import the extended client from `src/lib/db.ts` rather than constructing its own. (d) Document honestly, in the deploy README and in the schema comment, that on a single-role Postgres deployment the app owner can drop the trigger, and give the operator the two-role recipe (`CREATE ROLE jobfill_migrate` owns the schema, `jobfill_app` is granted `INSERT, SELECT` only on `AuditLog`) as the supported hardened configuration. A constraint documented as conditional is worth more than one asserted as absolute and quietly false.
 
 ### [HIGH] Admin route/page guard coverage
+
+**Status: ✅ Fixed** — ledger row 4. The assertion moved to the leaves: every `page.tsx` under `(admin)` and every `route.ts` under `api/admin` calls `requireAdminPage()`/`requireAdminApi()` first (`web/src/lib/admin/guard.ts:42-63`). No `route.ts` exists under `(admin)` and no `'use server'` appears anywhere in `web/src`.
 
 **Leak:** The guard is proven by a layout call and a filesystem glob over `src/app/api/admin/**/route.ts`. Three entry-point shapes escape both: a `route.ts` placed under the `(admin)` route group rather than under `api/admin`; a Server Action (banned in prose, enforced by nothing); and the page body itself, since a Next.js layout is not an authorisation barrier for its children's side effects — the children are passed as a prop and their async work can begin before the layout's `await requireAdmin()` settles and calls `notFound()`.
 
@@ -49,6 +158,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 
 ### [HIGH] Promotion of unverified accounts / lockout + escalation
 
+**Status: ✅ Fixed** — ledger row 5. `web/src/lib/admin/roles.ts:70-71` refuses to promote an unverified account and `:22-26` keeps a ghost out of the ≥1-admin count; `web/scripts/seed-admin.mjs` refuses the same case.
+
 **Leak:** `setRole` checks only self-targeting and the remaining-admin count. It does not check `emailVerifiedAt`, even though `seed-admin.mjs` refuses to promote an unverified account and states exactly why. The ≥1-admin invariant counts `{role:'admin', disabledAt:null}` and likewise ignores verification — but `getCurrentUser()` returns `null` for `!emailVerifiedAt`, so an unverified admin is an admin who can never log in.
 
 **Scenario:** Two consequences from one missing predicate. (a) Lockout: admin A promotes `admn@company.com` (a typo, or a colleague who has not finished signup). The console now shows two admins. A is later disabled or demoted by that second admin — or A demotes themselves via a second admin — and the invariant happily allows it because the count says one admin remains. That remaining admin is a ghost: `requireAdmin()` → `getCurrentUser()` → `null` at the `emailVerifiedAt` check. Zero usable admins, invariant formally satisfied, no in-app recovery. (b) Escalation: the promoted-but-unverified row is exactly the row `/api/auth/register` Branch 2 hands out — "an unverified record proves nobody controls that inbox yet, so resetting the password on it is safe." Anyone who can receive mail at that address (a former employee's alias, a catch-all domain, a mistyped-but-real address) can `POST /api/auth/register` with a password of their choosing, receive the signup OTP, verify, and land in a session whose `role` is already `admin`. Nothing in Phase 8 audits this — the promotion was logged; the takeover is an ordinary signup.
@@ -56,6 +167,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 **Fix:** Add `emailVerifiedAt: { not: null }` to three places and treat them as one rule: (1) the `setRole` promote precondition, refusing with "That account has not verified its email address"; (2) every `count()` that decides the ≥1-admin invariant, in `setRole` and `setEnabled` alike, so a ghost never satisfies it; (3) the `/admin` user-list role filter, so an unverified admin is displayed as such. Additionally, make `/api/auth/register` Branch 2 refuse to reclaim any account with `role === 'admin'` — an unverified admin row must never be password-resettable by whoever holds the inbox. Add `emailVerifiedAt` to the `role.promote` audit metadata so a future promotion of an unverified account is at least legible in the log.
 
 ### [HIGH] Force-logout / session revocation
+
+**Status: ✅ Fixed** — ledger row 6. One design shipped: `web/src/lib/auth/session.ts:60,84,106-111,150` carries `epoch` in the claims, fails closed on a token without one, and compares it on every read.
 
 **Leak:** The privacy document states flatly in §2.1 that "`SessionClaims` stays `{ userId, email }`", while the other two documents add `epoch` to the JWT and make `getCurrentUser()` compare it. `sessionEpoch` also has two different defaults across the bundle (`@default(0)` in one, `@default(1)` in another). If the privacy document's session.ts ships, `user.force_logout` increments a column nobody reads and the audit row `{sessionEpochFrom, sessionEpochTo}` is a written record of an action that did not occur.
 
@@ -65,6 +178,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 
 ### [HIGH] AuditLog hash chain
 
+**Status: ✅ Fixed** — ledger row 7. The chain was cut, as this finding's own second option recommends, in favour of a per-row HMAC keyed outside the database (`web/src/lib/admin/seal.ts`, `web/shared/seal-core.mjs:82-95`). It detects edits without requiring an ordering, so it cannot produce a false alarm.
+
 **Leak:** `auditAppendTx` computes `prevHash` from `tx.auditLog.findFirst({orderBy:{seq:'desc'}})` inside a transaction. Concurrent appends both read the same committed tip and both write rows claiming it as predecessor. `hash @unique` does not prevent this — the payloads differ, so the hashes differ and both inserts succeed. `auditVerifyChain()` then walks by `seq` and reports a break.
 
 **Scenario:** Two admins act at the same moment — or one admin's action writes its own row while a `support.read` row is appended from another tab. Tx1 and Tx2 both read tip hash H. Tx1 writes seq=101 with prevHash=H; Tx2 writes seq=102 with prevHash=H. Verification expects `row[102].prevHash === row[101].hash` and finds H instead. The console shows a red "chain broken at seq 102" chip. Because this fires on ordinary concurrent use rather than on tampering, the operator learns within a week that the red chip means nothing and stops looking — at which point a genuine mid-chain deletion is invisible, and the one mechanism that was supposed to catch a DBA-level erasure of support-view evidence has been trained into irrelevance. This is worse than shipping no chain: a broken alarm is negative evidence.
@@ -72,6 +187,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 **Fix:** Either serialise appends or drop the chain. To serialise: make `auditAppendTx` take the same `AppConfig.roleMutex` row lock the role transactions take (one extra UPDATE per append; the table is small and admin-action-rate by construction), so `findFirst` always reads a stable tip. If that is judged too heavy for read-side events like `support.read`, replace the chain with a per-row HMAC over the row's canonical content using a key held outside the database — that detects edits (the realistic threat, since deletes are already trigger-blocked) without requiring an ordering, and it cannot produce false positives. Whichever is chosen, `auditVerifyChain()` must have a test that runs 50 concurrent appends and asserts `ok: true`; if that test is not green, the chip must not ship.
 
 ### [MEDIUM] Role-change lock target availability
+
+**Status: ⚠️ Partly fixed** — ledger row 8. `ensureAppConfig()` exists (`web/src/lib/admin/flags.ts:41-47`) but nothing calls it; the row is created by `web/scripts/seed-admin.mjs:63-66` alone, and its absence still surfaces as a generic 500. Tracked privately.
 
 **Leak:** `AppConfig` singleton is the lock that the entire last-admin invariant rests on, but `tx.appConfig.update({where:{id:'singleton'}})` throws P2025 when the row is absent, and the row is created in only two places: the Postgres migration's `INSERT … WHERE NOT EXISTS`, and `seed-admin.mjs`. SQLite dev uses `db:push`, which runs no migration SQL; a database restored from a pre-Phase-8 dump has no row either.
 
@@ -81,6 +198,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 
 ### [MEDIUM] Disabled-user check coverage on the auth flow
 
+**Status: ✅ Fixed** — ledger row 9. `disabledAt` is selected and enforced in all three routes: `web/src/app/api/auth/login/route.ts:83`, `resend/route.ts:38`, `verify/route.ts:61`. In login the 403 deliberately sits **after** password verification rather than before it — answering to an unauthenticated caller would be a disabled-account enumeration oracle — and still ahead of `checkSendRate`/`issueOtp`, so a banned account can no longer cause mail to be sent.
+
 **Leak:** The design correctly adds `disabledAt` to `getCurrentUser()` and `authenticateExt()`, and correctly notes there is no cache in either path. But it never touches `/api/auth/login`, `/api/auth/resend` or `/api/auth/verify`, none of which select `disabledAt`. A disabled account can still complete the full first+second factor.
 
 **Scenario:** An admin disables an abusive account with reason "scraping". That user goes to `/login`, enters a correct password, receives an OTP email (mailer cost and a channel the operator thought they had closed), enters it, and `/api/auth/verify` calls `startSession` successfully — issuing a valid cookie. `verify` also sets `emailVerifiedAt` if it was null, quietly re-verifying an account an operator just shut down. The browser is redirected to `/dashboard`; `(app)/layout.tsx` calls `requireUser()` → `getCurrentUser()` → `null` → `redirect('/login')`; middleware sees the session cookie present and redirects `/login` → `/dashboard`. The user is in a redirect loop with no message, never learns their account was disabled or why, and files a support ticket — which is the one outcome the `disabledReason` field was added to prevent. Every retry costs another OTP send until `checkSendRate` throttles.
@@ -89,6 +208,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 
 ### [MEDIUM] Support grant — subject notification and single-grant limit
 
+**Status: ✅ Fixed** — ledger row 10. `web/src/lib/admin/support.ts:368-380` takes the `roleMutex` lock inside the grant transaction and counts there; `:430-445` records the notification outcome on the grant, and un-notified grants are flagged on the shared list.
+
 **Leak:** The subject-notification email is called "the single strongest control in the design" and is then specified as "fire-and-forget", outside the transaction that creates the grant and the audit row. The "at most 1 open grant at a time" and "3 grants per admin per rolling hour" limits are read-then-write checks with no lock, in the same codebase that just established (finding #2) that read-then-write does not hold on Postgres.
 
 **Scenario:** SMTP is down, misconfigured, or the subject's address bounces — all routine on a self-hosted VPS. `openGrant` still commits, the red bar still appears, the admin reads `workRights`, `expectedSalary`, saved answers and profile free text, and the user is never told. The audit row exists, but the audit log is only visible to admins; the notification was the only channel that made the subject a party to their own oversight, and it failed silently by design. Separately, an admin who wants more than one concurrent grant opens two tabs and submits both forms within the same second: both read zero open grants, both pass, both commit — the "one subject at a time" scoping property that justifies the whole capability model is advisory.
@@ -96,6 +217,8 @@ None of this is unfixable and most of it is small: pick one implementation per i
 **Fix:** Make the notification a tracked obligation rather than a side effect: add `notifiedAt DateTime?` to `SupportGrant`, attempt the send after commit, record success, and have `/admin/support` render every grant with `notifiedAt: null` in red at the top of the list with a "resend" button — so an un-notified read is visible to the other admin rather than invisible to everyone. If the deployment can tolerate it, make the send blocking and roll back the grant on failure; state whichever choice is made in the model's doc comment. For the limits, take the same `AppConfig.roleMutex` row lock inside the grant-open transaction and do the count there — one lock serves both invariants and costs nothing at this scale.
 
 ### [LOW] Unauthorised-response policy and middleware coverage
+
+**Status: ✅ Fixed** — ledger row 11. One policy, stated once in `web/src/lib/admin/guard.ts:42-63`; `/admin` is in `PROTECTED` and inside the matcher (`web/src/middleware.ts:17,115-127`).
 
 **Leak:** The bundle specifies three different behaviours for the same event. The privacy document's `requireAdmin()` calls `notFound()` for anonymous users too (no login redirect) and leaves the API status to each caller ("caller answers 404, not 403"); the roles document's `requireAdmin()` redirects anonymous to `/login` and 404s signed-in non-admins, while its `adminRoute` wrapper centrally returns 403. Separately, the insights document's file list says only "`/admin` in `PROTECTED`" for `middleware.ts` — but `PROTECTED` is inert without a matching entry in `config.matcher`, which currently lists only `/dashboard`, `/settings`, `/profiles`, `/login`, `/register`.
 
@@ -121,6 +244,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [CRITICAL] Cross-panel re-identification on a small install (S6/S8/S9/S11 joined)
 
+**Status: ✅ Fixed** — ledger row 12. The k-floor moved from the panel to the cell: `kFold` at `web/src/lib/admin/aggregates.ts:60-61` is applied to every cell, each row type carries its `users` witness, and a sub-floor cell is suppressed rather than zeroed.
+
 **Leak:** Which jobs/sites a named person applied to, their daily activity, layer breakdown and cache behaviour — reconstructed entirely from DEFAULT-tier aggregates with zero support grants and zero audit rows. The k-floor is applied per-panel (goldmine k=5, site breakdown k=2) and never per-cell, and never to the time series at all.
 
 **Scenario:** JobFill is self-hosted with 4 users. The admin opens /admin. S8 groups AiUsageDaily by dayKey and the design notes `_count._all` per day IS the distinct-AI-user count 'for free' — on 2026-08-14 it reads 1. S9 (top users by AI usage, 30d) names aayush@ as the only user with spend in that window. The admin now knows every other panel's 2026-08-14 column belongs to aayush@: S11's site breakdown for that day attributes 3 applications to `careers.tiny-clinic-cairns.example`, S6 shows layer3Count=7 (he was stumped seven times), S7 shows cache hit rate 0 (aiContextVersion just bumped — he edited his profile), S12 shows a fill_failure on that domain. 'Which jobs a named person applied to' is fully answered. This is not an edge case: it is the normal case for a self-hosted product whose roadmap targets one VPS, and it degrades gracefully into partial attribution at 10–20 users (any day where one user dominates spend).
@@ -128,6 +253,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 **Fix:** Move the k-floor from the panel to the cell. Every aggregate cell — each (dayKey), each (dayKey, kind), each (siteDomain), each (kind, code) — must be suppressed unless ≥ K_ANON distinct userIds contributed to that cell, not to the panel. Implement it once as a `kFold<T>(rows, keyOf, userOf)` helper in `src/lib/admin/aggregates.ts` that every panel is required to pass through (assert in the boundary test that no exported aggregate function returns a row type lacking the `{users: number}` witness). Additionally: delete the `_count._all as distinct users per day` trick — it is a population-size oracle and the design flags it as a feature; report active-user counts only banded (1–4 / 5–9 / 10+). And on installs below K_ANON total users, render the entire insights dashboard as 'not enough users for anonymous aggregates' rather than collapsing k to 1 — the soloInstance escape hatch in S10 is correct only at exactly 1 user and must not be extended to the other panels.
 
 ### [CRITICAL] DecisionCache: `profileId` + `questionHash` + `optionsHash` + `confidence` + `sensitivity` + `expiresAt` all DEFAULT-tier
+
+**Status: ✅ Fixed** — ledger row 13. `web/src/lib/admin/lens.ts:120-129` moves `questionHash`, `optionsHash`, `questionText`, `answer` and `reason` out of DEFAULT; the only per-row reader that exists is behind the support lens (`web/src/lib/admin/support.ts:280-291`).
 
 **Leak:** A complete per-user history of exactly which screening questions each named person was asked, plus whether the system had an answer for each — including criminal-history, disability, visa, Indigenous-identity and pregnancy questions. No support grant, no audit row.
 
@@ -137,6 +264,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [CRITICAL] k-anonymity floor is attacker-manufacturable (S10 goldmine, §1.9 topQuestions, Doc-3 k≥2)
 
+**Status: ⚠️ Partly fixed** — ledger row 14. `web/src/lib/admin/ingest.ts:27,62-92` counts distinct **users** via a per-question salted token, only for `statsEligible` accounts, deduped inside the request, at `K_ANON = 5`. The banded-count recommendation was not adopted — exact counts are still rendered (`aggregates.ts:176-183`).
+
 **Leak:** Any question a targeted user was asked can be promoted above the k-floor and displayed with an exact occurrence count, turning k-anonymity into a per-user question oracle.
 
 **Scenario:** Three compounding defects. (a) The population that defines k is writable by the attacker: `learnSchema` (web/src/lib/validation/ext.ts:37) accepts any 3–2000 char `question` string from any valid bearer token, and Doc-2 §3 pipes `/answers/learn` straight into `recordQuestions(userId, [{text, layer:3}])`. An admin registers 4 sockpuppets (they control `registrationOpen`), mints a token on each, and POSTs the suspected question text once per account. `distinctUsers` goes 1→5, the row crosses K_ANON, and the panel renders it with `occurrences` and `layer3Count`. The admin subtracts their own 4 known contributions; any remainder is the target's. Repeat per candidate question — 'was aayush@ asked about criminal convictions' is now a $0 query, unaudited, and it also reveals how many times. (b) §1.9's actual code counts `profileId`, not `userId` — the prose parenthetical promises a fold to userId that the shown filter (`e.users.add(p.profileId)`, `r.users >= K_ANON`) does not perform. Profiles are free and unlimited by design (multi-persona is a headline feature), so one sockpuppet with 5 profiles clears k alone. (c) Doc-3's variant sets the floor at '≥ 2 distinct profiles' — one attacker profile is sufficient to expose any question, for any user, unconditionally.
@@ -144,6 +273,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 **Fix:** Four changes, all required. (1) Count distinct `userId`, never `profileId` — fold through `profile.findMany({select:{id,userId}})` as the prose promises, and unit-test that five profiles on one user yields `users: 1`. (2) Exclude accounts from k that are admin-role, disabled, or younger than 30 days at the time of sighting — a k-floor built from accounts the observer can create is not a floor. (3) Do not publish exact `occurrences` / `layer3Count`; publish banded counts (10–49 / 50–199 / 200+) so subtracting known contributions yields no residual. (4) Do not accept goldmine input from `/answers/learn` at all — that endpoint's `question` field is caller-authored and therefore attacker-authored. Feed QuestionStat only from question text the server saw inside a `/decide` request batch, and even then dedupe per (user, question) at ingest so a scripted loop cannot inflate. Pin Doc-3's k≥2-profiles rule as rejected in writing.
 
 ### [CRITICAL] ApplicationLog gains a denormalised `userId` alongside DEFAULT-tier `site` / `siteDomain` / `jobUrlHost`
+
+**Status: ✅ Fixed** — ledger row 15. `web/src/lib/admin/lens.ts:107-119` makes `site`, `siteDomain`, `jobTitle` and `jobUrl` SUPPORT-tier with no exception; the site breakdown is computed inside the aggregate layer and its return type carries no subject key.
 
 **Leak:** 'Which jobs a named person applied to' — the exact disclosure the constraint names — becomes a single unrestricted groupBy that every enforcement layer in the design permits.
 
@@ -153,6 +284,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [HIGH] Doc-3 §5 `getUserSummary` — the default (non-support) operator view returns `Profile.name` and `ApiToken.label`
 
+**Status: ✅ Fixed** — ledger row 16. `web/src/lib/admin/lens.ts:253-300` labels profiles by ordinal and tokens by timestamp; asserted at `web/test/admin.test.mjs:293`.
+
 **Leak:** User-authored profile free text and device labels rendered in the ordinary admin user-detail page, with no grant and no audit row.
 
 **Scenario:** Doc-3's operator-view select explicitly includes `profiles: { name: true }` with a written justification ('a label the user chose to organise themselves'), and `apiTokens: { label: true }`. Doc-1 §1.2 and §1.7 mark both SUPPORT and give the counter-example that makes the point: a persona name like 'applying away from current employer', 'nursing — post transition', or 'backup plan if Dave finds out' is a disclosure about the person, not a filing label, and users have no reason to think an admin reads it. Token labels are the same class ('Aayush's work laptop'). Because the three documents are concatenated as one design, an implementer following the Doc-3 section — the only section that actually specifies the user-detail query — ships the leak while believing the boundary is enforced. The design as a whole also carries at least four other unresolved contradictions (support-view expiry/step-up/notification present in Doc-1 and absent in Doc-3; k=5 vs k=2; DecisionCache vs QuestionStat as the goldmine source; `Document.label`/`filename` tier), and in every case the weaker rule is the one written as runnable code.
@@ -160,6 +293,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 **Fix:** Delete `name` and `label` from the operator-view select; label profiles by ordinal + id (`Profile 1 (cm3x…)`, active/inactive) and tokens by `createdAt`/`lastUsedAt` as Doc-1 specifies. Then resolve the document conflicts explicitly before any code is written: publish one merged tier table as the single normative artifact (docs/PHASE-8-PRIVACY.md §1), delete the superseded prose, and make the boundary test in §2.5 iterate that table rather than a hand-written constant — so 'the two documents disagreed' cannot become a shipping decision.
 
 ### [HIGH] `openSupportLens(grantId, fields)` — declared field groups are not bound to what is returned
+
+**Status: ✅ Fixed** — ledger row 17. The lens is branded and parameterised by field group (`web/src/lib/admin/support.ts:83-91`), each reader demands its own group (`:263-320`), and the omnibus reader does not exist (`web/test/admin.test.mjs:566`).
 
 **Leak:** The audit log records a narrower scope than the read that actually happened, so the support view's core guarantee ('reading a SUPPORT field requires an audit row describing it') is only advisory.
 
@@ -169,6 +304,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [HIGH] NEVER-tier columns are still SELECTed to compute the DEFAULT-tier derived values
 
+**Status: ✅ Fixed** — ledger row 18. The derived values are materialised at write time and the NEVER columns are never selected (`web/src/lib/admin/lens.ts:79,153,272-297`); the test greps the admin tree for the literal identifiers rather than inspecting constants (`web/test/admin.test.mjs:282`).
+
 **Leak:** `writingSample`, `storagePath` and `anthropicKeyEnc` are loaded into admin-request memory on ordinary console page loads, while the CI test that is supposed to guarantee otherwise passes.
 
 **Scenario:** The design's own reference `listUsers` does `select: { ...USER_DEFAULT, anthropicKeyEnc: true, ... }` and comments 'read HERE and discarded HERE'. The same pattern is unavoidable for the other two: `writingSampleChars` cannot be computed without selecting `writingSample`, and `fileExists` needs `storagePath` to stat. So all three NEVER columns are routinely fetched by DEFAULT-tier queries. The §2.5 boundary test only inspects the exported `*_DEFAULT`/`*_SUPPORT` constants, so it is green throughout. Any of: a `console.log(rows)` while debugging, a Prisma error whose `meta` echoes the query result, a `JSON.stringify` in a server-component prop, an APM breadcrumb, or a one-line refactor that forwards the spread instead of destructuring — and a user's private paragraph or a live credential ciphertext leaves the boundary, silently, with the test still passing.
@@ -176,6 +313,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 **Fix:** Never select a NEVER column from admin code. Materialise the derived values at write time on the owning table: `Profile.writingSampleChars Int @default(0)` and `Profile.writingSampleSetAt DateTime?` maintained in the same transaction that bumps `aiContextVersion`; `Document.fileMissingAt DateTime?` written by a background integrity sweep; `User.anthropicKeySetAt DateTime?` written by the key-save route. Admin projections then read only DEFAULT columns and the NEVER list becomes literally unreachable. Strengthen the test to grep `src/lib/admin/**` and `src/app/api/admin/**` for the literal identifiers `writingSample`, `storagePath`, `anthropicKeyEnc`, `passwordHash`, `tokenHash`, `codeHash` and fail on any occurrence, rather than inspecting constants.
 
 ### [HIGH] POST /api/ext/errors — `siteDomain` and `extVersion` are client-controlled strings rendered in the admin console
+
+**Status: ✅ Fixed** — ledger row 19. Every field is snapped to a closed enum with a `.catch()` fallback (`web/src/app/api/ext/errors/route.ts:24-30`) and `siteDomain` is narrowed against a shipped constant set, everything else stored as `'other'` (`web/src/lib/admin/daykey.ts:56-66`). `extVersion` became an integer build number.
 
 **Leak:** The claim 'there is not one free-text field in the schema' is false. Up to 100 bytes of attacker-chosen `[a-z0-9.-]` per row lands in `ErrorEvent.siteDomain`, which the S12 recent-errors panel renders verbatim to the admin.
 
@@ -185,6 +324,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [HIGH] Unaddressed adjacent capability: admin-issued API tokens / impersonation
 
+**Status: ✅ Fixed** — ledger row 20. The prohibition is enforced rather than stated: `web/test/admin.test.mjs:312` asserts no admin path mints a token, a session or a password.
+
 **Leak:** The one feature that would hand an admin the complete contents of `/api/ext/profile/active` — every personal field, skills, aiNotes, every AnswerRule keyword and answer verbatim — with no support grant and no audit row, and the design never forbids it.
 
 **Scenario:** Phase 8's handling scope includes 'revoke API tokens'. The natural next ticket is 'issue a debug token for a user so I can reproduce their fill problem' or 'log in as this user' — and `authenticateExt` (web/src/lib/ext/tokens.ts:57) resolves a token to a userId with no notion of who created it, so `createToken(targetUserId, 'admin debug')` is a two-line function that instantly defeats the entire lens, the support grant, the audit log and the NEVER tier at once. The `fill-bug` support category makes this the single most likely feature request against this design. `data-correction` as a grant category invites the same slide toward write access.
@@ -192,6 +333,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 **Fix:** State the prohibition as a hard constraint alongside never-auto-submit: no admin path may create an ApiToken, mint a session, or set a password for another user; there is no impersonation. Enforce it with the same machinery as the rest — `createToken`/`startSession`/`signSession`/`setPassword` go on the `no-restricted-imports` list for `src/app/api/admin/**`, `src/app/(admin)/**` and `src/lib/admin/**`, and the boundary test greps for those identifiers under those trees. Keep the support view read-only in the type system too: no support reader returns a Prisma client or a writable handle.
 
 ### [MEDIUM] Admin-authored `SupportGrant.reason` launders support-view content into permanent, broadly-readable surfaces
+
+**Status: ✅ Fixed** — ledger row 21. The prose field is gone. A grant carries an enum `category` plus an optional length-capped external `reference` (`web/src/lib/admin/support.ts:340-400`).
 
 **Leak:** Content read under a grant is copied into free-text fields that the design explicitly classifies as safe-to-store-verbatim, then rendered on /admin/support to every admin and exported via `audit.export` — outside any support view, forever, with no delete path.
 
@@ -201,6 +344,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [MEDIUM] `stats.export` / `audit.export` CSV has no defined column allow-list and bypasses the render-time k-fold
 
+**Status: ➖ Not built** — ledger row 22. No export surface exists anywhere in `web/src`, so there is no unfolded query path to constrain.
+
 **Leak:** An unspecified export surface can carry unfolded aggregate rows, per-user cost tables, and the full audit log off the box in a file, with only a `{report, rowCount}` audit row to describe it.
 
 **Scenario:** Both export actions appear in the audit vocabulary as sanctioned operations, but nothing anywhere states what columns an export may contain or that it must be regenerated through the lens. Two concrete failures. (a) S11's design computes `perDomain` (every domain, including single-user ones) and folds sub-k domains into 'other' *before render* — an export implemented against the underlying dataset rather than the folded view emits the rare-domain rows that the UI deliberately hid, which is exactly the 'careers.tiny-clinic-cairns' single-person disclosure. (b) `audit.export` with no filter yields every `targetLabel` (emails), every grant reason, and the complete support history of every user in one downloadable file — a dossier assembled from rows that individually were fine. The `rowCount` in the audit row does not tell a reviewer what was in it.
@@ -208,6 +353,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 **Fix:** Exports must call the same `aggregates.ts` functions the page calls and serialise their `AggRow` return type — no separate query path, enforced by the same lint rule that keeps admin code away from `@/lib/db`. Do the k-fold inside those functions so there is no unfolded array to export (this also fixes the RSC-payload exposure: fold in the query layer, never at render). For `audit.export`, require an explicit bounded filter (date range ≤ 90d or a single targetId), record the exact filter and the column set in the audit metadata, and never include grant reason text.
 
 ### [MEDIUM] Quarantined `QuestionStat` rows store full text and are excluded only by a `where` clause
+
+**Status: ✅ Fixed** — ledger row 23. A quarantined row keeps its counters and stores no text at all (`web/src/lib/admin/ingest.ts:101,117`), and re-quarantining is one-way. Exclusion is a property of the row, not of a `where` clause.
 
 **Leak:** The rows the pipeline flagged as most likely to contain a name, employer, suburb or personal detail are persisted verbatim, indefinitely, protected by a filter predicate rather than by projection or schema.
 
@@ -217,6 +364,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [MEDIUM] No per-subject audit row for DEFAULT user-detail views; `admin.console.access` deduped per 24h
 
+**Status: ✅ Fixed** — ledger row 24. `user.viewed` is written per subject and `user.searched` records only query length and result count (`web/src/lib/admin/lens.ts:216-222,283-289`); `admin.console.access` was dropped from the vocabulary.
+
 **Leak:** An admin can enumerate every user's detail page — and, given findings 2/4/5, a substantial amount of per-user content and site history — while the audit log records a single 'accessed the console' entry.
 
 **Scenario:** `admin.console.access` is logged 'once per session, deduped by JWT iat within 24h', and no action exists for viewing a specific user. So the trail for an admin who spent a night paging through all 400 users, running email searches, and reading each one's application counts, site hosts, decision rows and profile labels is one row saying `{path: '/admin'}`. The support view's deterrent design rests on other admins seeing what you looked at (§3.5) — but that deterrent covers only the SUPPORT tier, and the DEFAULT tier is where findings 2 and 4 place the real disclosures. 'The admin is an operator, not a reader' is unfalsifiable if reading leaves no trace.
@@ -224,6 +373,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 **Fix:** Log `user.view` per subject: `{targetType:'user', targetId}` with no content in metadata, deduped per (admin, subject) per hour so normal operator work produces a handful of rows and bulk enumeration produces hundreds. Same for `user.search` with the query recorded only as a length and result count. Then add a passive control the design is missing entirely: a self-audit panel on /admin showing each admin their own last-30-days activity counts (users viewed, searches run, grants opened) next to the other admins', so anomalous browsing is visible without anyone having to go read the log.
 
 ### [MEDIUM] Support view has no error boundary; Prisma/Next exception payloads carry selected SUPPORT and NEVER values
+
+**Status: ⚠️ Partly fixed** — ledger row 25. Readers throw a bare `SupportDenied(reason)` with no cause chain (`web/src/lib/admin/support.ts:93-97`), and the NEVER columns that made the payload dangerous are no longer selected at all. There is still no `error.tsx` under `web/src/app/(admin)/`. Tracked privately.
 
 **Leak:** A thrown error inside a support or admin read serialises the query arguments and, in several Prisma error classes, result data — into server logs and, in dev, the error overlay.
 
@@ -233,6 +384,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [MEDIUM] Subject notification is fire-and-forget and outside the grant transaction
 
+**Status: ✅ Fixed** — ledger row 26. `notifiedAt` and `notifyFailedAt` are on the grant, the send is attempted after commit, and the outcome is rendered on the shared list (`web/src/lib/admin/support.ts:430-445`).
+
 **Leak:** The design names the email to the subject 'the single strongest control', then makes it the only step in the flow that can silently fail while the grant still opens.
 
 **Scenario:** §3.2 step 5: 'Fire-and-forget: email the subject.' Steps 1–4 (role check, step-up password, rate limit, grant + audit row in one transaction) are all fail-closed; step 5 is not. On a self-hosted install the mailer is the least reliable component (SMTP creds expire, the console driver is still wired in dev, the VPS gets blocklisted). A misconfigured mailer therefore converts every support access into a silent one, and nothing surfaces it — there is no delivery record on SupportGrant and no admin-facing warning. The user-facing half of the accountability story quietly disappears while the console keeps reporting that grants are being logged.
@@ -241,6 +394,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 
 ### [LOW] Exact-value fingerprints in DEFAULT tier: `writingSampleChars`, `Document.sizeBytes`, `aiContextVersion`
 
+**Status: ⚠️ Partly fixed** — ledger row 27. The writing sample is reported as a band rather than a count (`web/src/lib/admin/lens.ts:173,297`). `Document.sizeBytes` and `aiContextVersion` are still DEFAULT in the tier table, though no shipped projection emits either.
+
 **Leak:** Precise integers that confirm hypotheses about content the admin is not permitted to read, and detect edits to it.
 
 **Scenario:** `writingSampleChars` gives the exact character count of a paragraph classified NEVER — an admin holding a candidate text (from a cover letter received elsewhere, a LinkedIn post, an earlier support ticket) can confirm it is the same paragraph, and can watch the count change to detect edits. `Document.sizeBytes` + `mimeType` + `createdAt` is a strong fingerprint for a specific PDF: an admin who obtains a resume through any other route can confirm it is the file stored here. `aiContextVersion` is an exact edit counter on the profile. None is catastrophic alone; each hands the operator confirmation power over content the tier system says they cannot see, for a diagnostic need that bands satisfy equally well.
@@ -248,6 +403,8 @@ None of this is unfixable and none of it requires abandoning the architecture. T
 **Fix:** Band the derived values: `writingSampleState: 'empty' | 'short' | 'ok'` (thresholds at 0 and 200 chars) answers 'is it populated / too short' exactly as well; `sizeBand: 'tiny' | 'normal' | 'oversize'` answers 'why won't my resume upload' exactly as well; report `aiContextVersion` as `edited recently: boolean` derived from `updatedAt`. This costs nothing operationally and removes the confirmation oracle.
 
 ### [LOW] `QuestionSeen` linkage survives longest for exactly the rarest questions
+
+**Status: ⚠️ Open** — ledger row 28. The 14-day sweep was not built; `web/scripts/sweep.mjs:124-127` deliberately leaves `QuestionSeen` alone. The salt is per question rather than global, which narrows the residual risk without closing it. Tracked privately.
 
 **Leak:** The HMAC user↔question linkage is deleted the moment a question crosses k — so the only linkage rows that persist, for up to 180 days, are for the below-k questions, which are precisely the rare and identifying ones.
 
@@ -271,6 +428,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [CRITICAL] Migrations / baseline procedure
 
+**Status: ✅ Fixed** — ledger row 29. The baseline was taken from the database rather than the datamodel: `web/prisma/migrations/0_init/migration.sql:6-8` contains `role`, `disabledAt` and `sessionEpoch`, so the recorded baseline and the schema agree.
+
 **Leak:** The proposed baseline (`prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma` → `migrate resolve --applied 0_init`) is generated from a schema that has ALREADY drifted ahead of the live database, so the baseline is a lie and the three columns every Phase 8 action depends on are never created.
 
 **Scenario:** Verified against the actual files: `web/prisma/schema.prisma` lines 29/34/39 already declare `role String @default("user")`, `disabledAt DateTime?`, `sessionEpoch Int @default(1)`. The live `web/prisma/dev.db` `User` DDL is `(id, email, passwordHash, emailVerifiedAt, anthropicKeyEnc, createdAt, updatedAt)` — none of those three exist. Sequence on deploy: (1) `migrate diff --from-empty --to-schema-datamodel` emits a `0_init` that CONTAINS role/disabledAt/sessionEpoch; (2) `migrate resolve --applied 0_init` records it as applied without executing it; (3) Prisma now believes the DB has those columns and it does not; (4) Migration A's `ALTER TABLE "User" ADD COLUMN "role"` either duplicates the recorded baseline or, on a Postgres restore built from the baseline SQL, fails with `column "role" already exists` mid-migration. Either way you land half-applied, `requireAdmin()` throws `no such column: role` on the first request, and the 'migrations only, never reset' constraint forbids the obvious fix.
@@ -278,6 +437,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Baseline from the DATABASE, never from the schema file: `prisma migrate diff --from-url "$DATABASE_URL" --to-empty --script` inverted, i.e. `--from-empty --to-url "$DATABASE_URL"`. That captures what is actually deployed. Then `migrate resolve --applied 0_init`, then let `migrate dev` generate the Phase 8 delta by diffing the edited schema against the recorded baseline — do not hand-write Migration A. Add a CI/preflight step that runs `migrate diff --from-url $DATABASE_URL --to-schema-datamodel prisma/schema.prisma --exit-code` and fails if the drift is non-empty before any deploy. Also `git log -p prisma/schema.prisma` to confirm whether any other Phase 8 field has been pre-added.
 
 ### [CRITICAL] Ingest hot path / write amplification
+
+**Status: ✅ Fixed** — ledger row 30. `/api/ext/ai/decide` writes no stats at all; the roll-up is a single coalescing upsert on `/api/ext/applications/log` (`route.ts:83-95`, `web/src/lib/admin/ingest.ts:128`).
 
 **Leak:** `/api/ext/ai/decide` gains 2N+ awaited, unbatched, individually-committed writes per fill (N = questions on the page), on a database that is a single-writer SQLite file in every dev and most self-hosted installs.
 
@@ -287,6 +448,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [CRITICAL] AuditLog immutability / dev-prod parity
 
+**Status: ✅ Fixed** — ledger row 31. `web/scripts/db-invariants.mjs` is provider-branched and verifies by attempting the forbidden writes rather than by reading DDL; the test asserts the database refuses, not just the client (`web/test/admin.test.mjs:170`).
+
 **Leak:** The 'actual teeth' database trigger is never created in any development environment, so the load-bearing enforcement layer is absent in the environment where 100% of development happens — and the CI 'live proof' test that is supposed to demonstrate it proves nothing.
 
 **Scenario:** Design C §0(b) rules that `prisma/migrations/` is authored for Postgres only and 'SQLite dev keeps using `npm run db:push`'. `db push` does not execute migration SQL — it diffs the schema and applies DDL, and Prisma has no representation for a trigger, so `AuditLog_no_update`/`AuditLog_no_delete` are simply never created on `dev.db`. Meanwhile Design A §4.3(4) specifies a CI test that 'against a scratch SQLite DB ... asserts `$executeRawUnsafe('DELETE FROM "AuditLog"')` rejects (trigger)'. That test will fail immediately, or worse, be written to skip when the trigger is missing — at which point the green suite is asserting nothing. A developer deletes audit rows in Prisma Studio on their dev DB and nothing stops them; the immutability claim only holds in production, which is the one place nobody experiments.
@@ -294,6 +457,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Make the invariant a first-class, idempotent, provider-branched step instead of a migration side effect: `scripts/ensure-db-invariants.mjs` emitting `CREATE TRIGGER IF NOT EXISTS` for SQLite and a `DO $$ ... IF NOT EXISTS (SELECT 1 FROM pg_trigger ...) $$` block for Postgres. Wire it into `db:push`, `db:migrate`, `db:deploy` AND app boot, so no path produces a database without it. The CI test then runs against a real scratch DB created by the same script, and asserts a hard failure (not a skip) when the trigger is missing.
 
 ### [HIGH] Insights query / unbounded result set
+
+**Status: ✅ Fixed** — ledger row 32. The `DecisionCache` groupBy was deleted. The goldmine is a single indexed `findMany({ take: 25 })` over pre-aggregated `QuestionStat` (`web/src/lib/admin/aggregates.ts:171-178`).
 
 **Leak:** `topQuestions()` issues an unbounded `groupBy(['questionText','profileId'])` over `DecisionCache` with no `take`, materialises every row into a JS `Map` of `Set`s, and does it on every dashboard render — while a second, contradictory design in the same document forbids reading `DecisionCache` at all.
 
@@ -303,6 +468,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [HIGH] Dashboard cost / caching
 
+**Status: ✅ Fixed** — ledger row 33. One `getDashboardSnapshot()` behind a module TTL cache with a refresh bypass and an explicit invalidation hook (`web/src/lib/admin/aggregates.ts:65,230`); the role check stays per-request, outside the cache.
+
 **Leak:** The `/admin` dashboard is ~25 independent queries per render — several of them full-table aggregates — with no caching layer, no TTL, and no bound, on a page that must be `force-dynamic` because the role check is per-request.
 
 **Scenario:** Counting from §4: S1 (4 counts) + S2 (2) + S3 (3) + S4 (3) + S5 (1) + S6 (1 groupBy) + S7 (5) + S8 (1) + S9 (2) + S10 (1 + a `user.count`) + S11 (2 groupBys) + S12 (3 groupBys) ≈ 28 round trips. `prisma.decisionCache.count()` unfiltered is a sequential scan on Postgres and a full B-tree walk on SQLite. Every browser refresh, every hot-reload in dev, every stray tab left open on the dashboard re-runs all of it. Because admin pages cannot be statically cached (per-request role verification), Next will not memoise anything across requests. On SQLite these long readers hold the shared lock while `/decide` is trying to write.
@@ -310,6 +477,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** One `getDashboard(lens)` function behind a module-level TTL cache (30–60 s, same shape as the `getFlags()` cache, with a `?refresh=1` bypass and a visible 'as of HH:MM' stamp), wrapping all panels in a single `prisma.$transaction([...])` so it is one round trip batch rather than 28. Keep `requireAdmin()` outside the cache — the role check must stay per-request. Add an explicit statement timeout on the admin connection so a pathological aggregate cannot pin the DB.
 
 ### [HIGH] Indexing / query plans
+
+**Status: ✅ Fixed** — ledger row 34. Every window filter is a `dayKey` string range (`web/src/lib/admin/aggregates.ts:89,155,208`) against `@@index([dayKey])`, `@@index([userId, dayKey])` and `@@index([siteDomain, dayKey])`.
 
 **Leak:** The migration adds `dayKey` indexes but half the stats keep filtering on bare `createdAt`, for which no index exists on `ApplicationLog` — the composite `@@index([profileId, createdAt])` leads with `profileId` and cannot serve a bare range scan.
 
@@ -319,6 +488,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [HIGH] Backfill / nullable dayKey
 
+**Status: ⚠️ Partly fixed** — ledger row 35. The permanent health tile shipped (`web/src/lib/admin/aggregates.ts:215`), so "not backfilled" is distinguishable from "no data". No backfill script exists in `web/scripts/`. Tracked privately.
+
 **Leak:** `dayKey`, `userId` and `siteDomain` are permanently nullable and every time-series filter is `dayKey: { gte: ... }`, which does not match NULL — so if the backfill is skipped, partially fails, or is resumed late, the entire pre-Phase-8 history silently disappears from the charts with no error anywhere.
 
 **Scenario:** The Phase 8 acceptance criterion is literally 'seeded admin logs in, sees real stats from my existing usage data'. The operator runs `db:deploy`, forgets `node scripts/backfill-phase8.mjs` (it is a separate manual step in a separate paragraph), opens `/admin`, and the layer-1/2/3 breakdown — the single most important chart, the one that proves the learning loop works — is an empty axis. Nothing distinguishes 'not backfilled' from 'no data'. Same for the site breakdown, which additionally shows every historical row as `unknown` because `siteDomain` is null. If the script dies at row 40k of 80k there is no visible partial-state indicator either.
@@ -326,6 +497,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Make the backfill non-optional: run it from `db:deploy` (it is idempotent and filters on `dayKey: null`, so re-running is free), and add a permanent dashboard health tile driven by `applicationLog.count({ where: { dayKey: null } })` that renders 'N rows not backfilled — run scripts/backfill-phase8.mjs' whenever it is non-zero. Batch each 500-row page into a single `$transaction([...])` so SQLite does one commit per page rather than 500.
 
 ### [HIGH] AuditLog hash chain / concurrency
+
+**Status: ✅ Fixed** — ledger row 36. Same resolution as the hash-chain finding above: the chain was cut in favour of a per-row seal.
 
 **Leak:** `auditAppendTx` does `findFirst({orderBy:{seq:'desc'}})` then `create` — a read-modify-write on a single global tail with no lock. Under concurrent appends on Postgres the chain forks, and `auditVerifyChain()` reports tampering that never happened.
 
@@ -335,6 +508,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [HIGH] AuditLog immutability / deployment reality + future migrations
 
+**Status: ⚠️ Partly fixed** — ledger row 37. One `AuditLog` model shipped, and migration 3 defines the single sanctioned escape — a narrow seal-only `UPDATE` — so re-sealing has a legal path. The single-role deployment caveat stands: `docker-compose.yml:46` still connects the app as the database owner, and this is documented rather than denied.
+
 **Leak:** `REVOKE UPDATE, DELETE, TRUNCATE ON "AuditLog" FROM jobfill_app` is inert in the deployment this project actually ships, and the trigger permanently blocks any future migration of the AuditLog table that has to touch existing rows — with no documented escape.
 
 **Scenario:** Two halves. (a) Phase 6 (`Dockerfile` + `docker-compose.yml` with postgres) is still deferred, and the standard compose scaffold connects the app as the database owner or superuser. `REVOKE` is a no-op against a superuser and the owner can `DROP TRIGGER` at will, so the 'application role cannot drop the trigger either' claim is false as deployed; the role name `jobfill_app` does not exist anywhere in the repo. (b) The design merges three incompatible AuditLog models — Design A uses `seq Int @id @default(autoincrement())` plus `publicId`, `actorRole`, `supportGrantId`, `prevHash`, `hash`, `requestId`; Design C uses `id String @id @default(cuid())` with none of those. Only one can ship, and once rows exist, changing the primary key is a table rewrite that SQLite performs as create-new/`INSERT INTO new SELECT * FROM old`/drop-old, and that any data-migrating `UPDATE` on Postgres hits the BEFORE UPDATE trigger and aborts. The table is effectively bricked against schema evolution on day one.
@@ -342,6 +517,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Reconcile to ONE AuditLog model before the first migration and treat it as final — that is the real cost of append-only. Provision a genuine non-owner role in `docker-compose.yml` + an init SQL (`GRANT INSERT, SELECT ON "AuditLog" TO jobfill_app`) and have the app connect as it, or delete the REVOKE line and stop claiming it. Document one sanctioned escape procedure in the migration README: a migration may `DROP TRIGGER` → alter → recreate, in a single transaction, and doing so is itself recorded (out of band). Without that, the first legitimate schema change to the table has no legal path.
 
 ### [HIGH] Retention / no scheduler exists
+
+**Status: ✅ Fixed** — ledger row 38. `web/scripts/sweep.mjs` ships with bounded `deleteMany` chunks and a dry-run default, with a documented crontab line at `docs/DEPLOY.md:152`. The page-view-scaled audit action was removed.
 
 **Leak:** The design leans on a 'nightly job' for ErrorEvent (30d) and QuestionSeen (180d) sweeps and for lazily closing expired SupportGrants — but this codebase has no cron, no worker, and no job runner of any kind, and the pre-existing `DecisionCache.expiresAt` rows have never been swept either.
 
@@ -351,6 +528,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [HIGH] POST /api/ext/errors
 
+**Status: ⚠️ Partly fixed** — ledger row 39. The per-request aggregate is gone — the endpoint is one coalescing upsert (`web/src/lib/admin/ingest.ts:213-234`) — and the limiter module is bounded (`web/src/lib/net/rate-limit.ts:48`). It is not yet applied to `/api/ext/*`. Tracked privately.
+
 **Leak:** The anti-spam design has two holes that make the endpoint cost the server more than the attacker: an in-memory rate-limit `Map` with no eviction (unbounded memory), and a per-request aggregate query to enforce the daily cap — so every dropped spam request still buys a DB read.
 
 **Scenario:** (a) `src/lib/rate-limit.ts` is specified as an 'in-memory Map' keyed by tokenId with a sliding window. Nothing sweeps it. One entry per token ever seen, retained for the process lifetime — a slow leak that in a long-lived VPS process is a genuine OOM path, and the same limiter is then reused for the support-grant limit. (b) The 'hard daily cap: if `sum(count)` for this userKey today already exceeds 500, drop' requires `errorEvent.aggregate({_sum:{count:true}, where:{dayKey, userKey}})` on every POST, before you decide to drop it. A compromised extension pinning the endpoint gets you to do an indexed aggregate per request that you then throw away. (c) `siteDomain` is narrowed server-side against 'a domain this user has in `EnabledSite`' — `EnabledSite` is a Phase 9 table that does not exist yet, so in Phase 8 that branch has nothing to consult and either everything collapses to 'other' or the check is quietly skipped and attacker-controlled 100-char hostnames mint unbounded distinct rows.
@@ -358,6 +537,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Give the limiter a bounded LRU or a periodic sweep with a hard entry cap, and keep the daily counter IN that same in-memory structure (seeded from the DB once per token per day at most) so a dropped request costs zero queries. Better still, drop the pre-read entirely: run the coalescing upsert, read the returned `count`, and if it exceeds the cap set an in-memory 'muted until midnight' flag for that userKey. Explicitly pin Phase 8's `siteDomain` domain to `{'seek.com.au','other'}` in code with a TODO referencing EnabledSite, so the allow-list is never a dangling reference.
 
 ### [HIGH] Testability / test harness
+
+**Status: ✅ Fixed** — ledger row 40. One `test` script, exactly the shape recommended here (`web/package.json`), and the boundary scan reads `lib/admin/` and asserts its own coverage (`web/test/admin.test.mjs:96-110,227`).
 
 **Leak:** The design specifies two mutually exclusive `test` scripts, neither of which can run the tests as written, and the boundary greps do not cover the one directory that can actually leak.
 
@@ -367,6 +548,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [MEDIUM] AuditLog / admin.console.access dedupe
 
+**Status: ✅ Fixed** — ledger row 41. `admin.console.access` was dropped from `AUDIT_ACTIONS` entirely (`web/src/lib/admin/audit.ts:26-55`). Presence is no longer recorded; actions are.
+
 **Leak:** `admin.console.access` is specified as 'once per session, deduped by JWT `iat` within 24h' — but `iat` is not a column, so the dedupe requires reading and JSON-parsing the actor's recent audit metadata on every admin page load.
 
 **Scenario:** To decide whether to append, the handler must query `auditLog.findFirst({ where: { actorUserId, action: 'admin.console.access', createdAt: { gte: daysAgo(1) } } })` and then parse `metadata` to compare the `iat`. The `[actorUserId, createdAt]` index gets you to the candidate set, but you still deserialise JSON per row in application code, on the render path of every admin page, and the result is either a skipped write or an append. On a console the operator navigates around, this is a read + occasional write on every single navigation, in the append-only table that has no retention.
@@ -374,6 +557,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Do not put session-detection state in the audit log. Dedupe in-process (`Map<adminId, lastLoggedMs>`, 24 h TTL) or drop the action entirely — it records presence, not an action, and the constraint the spec actually cares about is that every admin ACTION is logged. If a login trail is wanted, log it once at the point of admin authentication, not per page.
 
 ### [MEDIUM] seed:admin / audit integrity
+
+**Status: ✅ Fixed** — ledger row 42. One action vocabulary and one seal implementation: the script imports `web/shared/seal-core.mjs` and writes `role.granted` with an explicitly passed context (`web/scripts/seed-admin.mjs:108-125`). No `requestContext()` exists in a CLI path.
 
 **Leak:** The very first AuditLog row in the system is written by `scripts/seed-admin.mjs` calling `tx.auditLog.create` directly, bypassing the Zod action vocabulary, the payload rules, and the hash chain — and Design A's `requestContext()` helper cannot exist in a CLI process at all.
 
@@ -383,6 +568,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [MEDIUM] Unbounded pagination and export
 
+**Status: ✅ Fixed** — ledger row 43. Server-side clamps at `web/src/lib/admin/lens.ts:184` (200) and `web/src/lib/admin/audit.ts:318` (500). No export path exists to be unbounded.
+
 **Leak:** `listUsers(lens, { take, skip })` has no server-side clamp, and `audit.export` / `stats.export` materialise a filtered result set whose size is logged as `rowCount` — i.e. an unbounded CSV build in memory over a table with no retention policy.
 
 **Scenario:** An admin (or a script with an admin cookie) hits `/api/admin/users?take=1000000`. `take` is a caller-supplied number with no `.max()` in the design. Same for the audit list. The export path is worse: AuditLog is append-only by policy and grows forever, so 'export the audit log with these filters' at year three builds the whole thing as a string in the Node heap before the first byte is sent. `skip`-based pagination also degrades to an O(offset) scan on both engines.
@@ -390,6 +577,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Zod-clamp every list parameter server-side (`z.coerce.number().int().min(1).max(100).default(50)`), keyset-paginate by `seq`/`createdAt` rather than `skip`, and stream exports with a `ReadableStream` fed by a keyset cursor loop with a hard row ceiling — logging the ceiling hit in the `audit.export` metadata so a truncated export is never mistaken for a complete one.
 
 ### [MEDIUM] Feature flags / availability
+
+**Status: ✅ Fixed** — ledger row 44. `getFlags()` serves the last good value and falls back to defaults on error, with the fail-open choice written down at the call site (`web/src/lib/admin/flags.ts:68-74`).
 
 **Leak:** `getFlags()` has no fail-open path, and the design moves it onto `/api/ext/ai/decide`, `/api/ext/ai/draft`, `/api/ext/profile/active`, `/api/auth/register` and every authenticated page render — turning a transient DB hiccup into a hard failure on all of them.
 
@@ -399,6 +588,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [MEDIUM] Prisma groupBy correctness / over-banned raw SQL
 
+**Status: ✅ Fixed** — ledger row 45. The panels are one windowed `findMany` folded in JS (`web/src/lib/admin/aggregates.ts:86-92`); no `orderBy: { _count }` remains, so the validation error cannot occur.
+
 **Leak:** S11's `orderBy: { _count: { id: 'desc' } }` combined with `_count: { _all: true }` is a Prisma validation error, and the two 'count distinct in JS' passes (S11's `groupBy(['siteDomain','userId'])`, S12's `groupBy(['kind','code','userKey'])`) fetch every distinct pair into the Node heap — because the design banned raw SQL for portability reasons that do not apply to `COUNT(DISTINCT)`.
 
 **Scenario:** Prisma requires that any field named in `orderBy: { _count: ... }` also be selected in `_count`; with `_all: true` selected and `id` ordered, the query throws at runtime the first time the site-breakdown panel renders — a bug that only shows up when someone actually opens the page. The distinct-count passes then return O(domains × users) and O(codes × users) rows with no aggregation and no `take`, purely to compute `Set.size` in JS. The design's stated reason for avoiding raw SQL is that `date_trunc` vs `strftime` differ — which is true and well argued — but `COUNT(DISTINCT x)` is plain ANSI SQL with identical semantics on Postgres and SQLite.
@@ -406,6 +597,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Fix the `orderBy`/`_count` mismatch (select `_count: { id: true }`). Replace both distinct-count passes with a single `$queryRaw` using `COUNT(DISTINCT "userId")` — one portable statement, one row per group, zero heap pressure — and add a test that runs it against both a SQLite and a Postgres fixture. Reserve the raw-SQL ban for date functions, where it is actually earned.
 
 ### [LOW] Time handling / REPORT_TZ and Intl
+
+**Status: ⚠️ Partly fixed** — ledger row 46. The timezone moved into `AppConfig.dayKeyTz`, so writer and reader read one stored value (`web/src/lib/admin/flags.ts:23,37`). `dayKeyOf()` still constructs a formatter per call (`web/src/lib/admin/daykey.ts:11-19`) and nothing warns when the stored zone changes under existing keys.
 
 **Leak:** `dayKeyOf()` constructs a fresh `Intl.DateTimeFormat` on every call, and changing `REPORT_TZ` after go-live silently mixes two day-boundary conventions in one column with no detection and no documented re-backfill.
 
@@ -415,6 +608,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 
 ### [LOW] Support grants / write on a read path
 
+**Status: ✅ Fixed** — ledger row 47. Expiry is evaluated when a grant is next used (`web/src/lib/admin/support.ts:203`); the periodic close lives in `web/scripts/sweep.mjs:74-78`, not on a page render.
+
 **Leak:** Expired `SupportGrant` rows are closed by 'a sweep on admin page load', putting an unbounded `findMany` plus N `update`s plus N audit appends on the render path of every admin page.
 
 **Scenario:** Every admin navigation runs `supportGrant.findMany({ where: { expiresAt: { lt: now }, revokedAt: null } })` and, for each hit, writes a `support.grant.close` audit row. That is a write path on a GET, it contends with the audit append serialisation, and if the sweep is not itself deduped, two concurrent admin page loads both try to close the same grant and both append a close row for it.
@@ -422,6 +617,8 @@ Recommended order: fix the baseline procedure and reconcile the three sub-design
 **Fix:** Close lazily only when the grant is next touched by `openSupportLens`, and put the periodic close in the same `scripts/sweep.mjs` as everything else. Guard the close with `updateMany({ where: { id, revokedAt: null } })` and only append the audit row when `count > 0`, so a double sweep cannot double-log.
 
 ### [LOW] Backfill data quality
+
+**Status: ➖ Not built** — ledger row 48. No backfill script shipped. The histogram split this predicts is prevented at source: `siteDomainOf` / `narrowSiteDomain` map only values the app itself ships and write `'other'` for anything else (`web/src/lib/admin/daykey.ts:39-66`).
 
 **Leak:** Re-deriving `siteDomain` from historical rows whose `site` column is unvalidated free text will permanently split the site histogram, and the backfill's per-row updates are unbatched on SQLite.
 

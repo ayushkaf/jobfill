@@ -73,11 +73,16 @@ async function callApi<T>(
 }
 
 async function handle(message: BgRequest, senderHostname: string | null = null): Promise<BgResponse> {
-  // Derived by the listener from sender.origin — never from the message body.
-  // Stage D3 uses it to resolve site policy per request; until then it is
-  // threaded so the plumbing exists and the listener's refusal of a
-  // body-supplied host is meaningful rather than theoretical.
-  void senderHostname;
+  /**
+   * Derived by the listener from sender.origin — never from the message body.
+   *
+   * Stage D3: every endpoint that carries page content now sends it, and the
+   * server resolves the per-site policy from it. Because it comes from
+   * sender.origin rather than the payload, a content script cannot widen its
+   * own reach by claiming to run on a site the user enabled — the listener
+   * refuses a body-supplied host outright.
+   */
+  const needHost = (): string | null => senderHostname;
   switch (message.type) {
     case 'getProfile':
       return callApi<ActiveProfileResponse>('/profile/active', { method: 'GET' });
@@ -89,21 +94,27 @@ async function handle(message: BgRequest, senderHostname: string | null = null):
         { baseUrl: message.baseUrl, token: message.token },
       );
 
-    case 'learn':
+    case 'learn': {
+      const host = needHost();
+      if (!host) return { ok: false, error: 'This action must come from a page.' };
       return callApi('/answers/learn', {
         method: 'POST',
-        body: JSON.stringify({ question: message.question, answer: message.answer }),
+        body: JSON.stringify({ host, question: message.question, answer: message.answer }),
       });
+    }
 
     case 'decide': {
       const settings = await getSettings();
       if (!settings.aiDrafting) {
         return { ok: false, error: 'AI answering is switched off in the extension options.' };
       }
+      const host = needHost();
+      if (!host) return { ok: false, error: 'This action must come from a page.' };
       // ONE call for the whole page — never one per question.
       return callApi('/ai/decide', {
         method: 'POST',
         body: JSON.stringify({
+          host,
           jobTitle: message.jobTitle,
           jobUrl: message.jobUrl,
           jobDescription: message.jobDescription,
@@ -118,16 +129,21 @@ async function handle(message: BgRequest, senderHostname: string | null = null):
       if (!settings.aiDrafting) {
         return { ok: false, error: 'AI drafting is switched off in the extension options.' };
       }
+      const host = needHost();
+      if (!host) return { ok: false, error: 'This action must come from a page.' };
       return callApi('/ai/draft', {
         method: 'POST',
-        body: JSON.stringify({ question: message.question }),
+        body: JSON.stringify({ host, question: message.question }),
       });
     }
 
-    case 'logApplication':
+    case 'logApplication': {
+      const host = needHost();
+      if (!host) return { ok: false, error: 'This action must come from a page.' };
       return callApi('/applications/log', {
         method: 'POST',
         body: JSON.stringify({
+          host,
           site: message.site,
           jobTitle: message.jobTitle,
           jobUrl: message.jobUrl,
@@ -147,6 +163,7 @@ async function handle(message: BgRequest, senderHostname: string | null = null):
           estimatedCostMicros: message.estimatedCostMicros,
         }),
       });
+    }
 
     default:
       return { ok: false, error: 'Unknown request.' };

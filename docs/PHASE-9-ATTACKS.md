@@ -1,3 +1,111 @@
+# PHASE 9 — ADVERSARIAL REVIEW (universal site engine)
+
+## Resolution ledger
+
+> This document is an adversarial security review written against this codebase. It is
+> published with the status of every finding so it reads as a record of work done, not as a
+> list of live weaknesses. Status verified against the code at commit `e9fd035`, 2026-08-18 —
+> read out of the tree, not inherited from the design documents and not taken on the word of
+> the plan that answers them. Every "Fixed" cites the file and line that closes it.
+>
+> Two things to hold while reading the findings themselves. **First, most of Phase 9 attacks a
+> DESIGN, not shipped code.** The review ran against the design and its addendum before either
+> was implemented, so a large share of the findings describe a mechanism that was afterwards
+> either built differently or never built at all. Those are marked Removed or Design-only, and
+> the binding decision that settled each is in `docs/PHASE-9-PLAN.md` §1. **Second, the
+> extension's message router is unwired as this is published**: `content.ts` asks the service
+> worker for a site gate, the worker has no case for that request, and the pass stops before
+> discovery. The engine fills nothing on any site today, which makes the content-script
+> findings dormant rather than live — and makes their status matter at exactly the moment
+> somebody wires the router.
+>
+> Items still open are named but not detailed. "Tracked privately" means the issue is recorded
+> in the project's own backlog rather than restated here with a route to it.
+>
+> `docs/PHASE-6-ATTACKS.md` and `docs/PHASE-8-ATTACKS.md` carry their own ledgers.
+
+**Status key.** ✅ Fixed — closed in code, cited. 🚫 Removed — the mechanism the finding attacks
+was dropped outright and its absence is enforced by a test. 📐 Design-only — the finding hit a
+design document; nothing in the shipped tree ever carried it, and the corrected rule is recorded
+in `docs/PHASE-9-PLAN.md` for whoever builds it. ⚠️ Open — tracked privately.
+
+| # | Finding | Severity | Status | Where |
+|---|---------|----------|--------|-------|
+| 1 | Panel rendered into the site's own light DOM, with unguarded privileged buttons | CRITICAL | ✅ Fixed | `extension/src/panel.ts:364-371`, `:40-46`, `:120-126` |
+| 2 | `chrome.scripting` / `chrome.permissions` called from a content script | CRITICAL | ✅ Fixed | `extension/src/sites/registry.ts:5-19`; `extension/src/popup/popup.ts:130`; `extension/test/wiring.test.mjs` |
+| 3 | Page-authored iframe origin steering a permission request | CRITICAL | ✅ Fixed | `extension/src/popup/popup.ts:32`, `:50`; no enable control exists in `panel.ts` |
+| 4 | Credential rail blind to shadow roots — fails in the unsafe direction | CRITICAL | ✅ Fixed | `extension/src/engine/safety.ts:102-120`, `:143-165` |
+| 5 | No enabled-site row for the built-in site; the gate would strand every existing install | CRITICAL | ✅ Fixed | `web/src/lib/sites/policy.ts:109-122`; `extension/src/sites/reconcile.ts:69-77` |
+| 6 | `detect` defined as a DOM-write gate leaves the transmission paths live | CRITICAL | ⚠️ Open | client half fixed at `extension/src/engine/detect.ts:63-95`; server enforcement tracked privately |
+| 7 | Subdomain wildcard grants, and one column that cannot express the scope | CRITICAL | ✅ Fixed | `extension/src/shared/host.ts:78-84`; `web/prisma/schema.prisma:669-704`; `extension/test/wiring.test.mjs` |
+| 8 | The feedback endpoint is unreachable by construction | CRITICAL | ✅ Fixed | `web/src/app/api/ext/adapters/feedback/route.ts:86`; `web/src/lib/sites/policy.ts:188` |
+| 9 | Server projection wider than the client stripper it must not trust | CRITICAL | ✅ Fixed | `web/src/lib/sites/schema.ts:40-47`; `web/src/lib/sites/skeleton.ts:25-27`, `:96-104` |
+| 10 | Block containment is an adapter convenience, not a submit boundary | CRITICAL | 🚫 Removed | no synthetic clicks ship; `extension/test/wiring.test.mjs`; `docs/PHASE-9-PLAN.md` CQ-1 |
+| 11 | The `armed` window disarms before a deferred submit | CRITICAL | 🚫 Removed | as above |
+| 12 | Panel and in-page captions put profile data in the page's node tree | CRITICAL | ⚠️ Open | panel closed at `extension/src/panel.ts:364-371`; the caption half tracked privately |
+| 13 | Manifest lacks `scripting` and a popup, so the enable flow cannot run | CRITICAL | ✅ Fixed | `extension/manifest.json`; `extension/build.mjs:12`, `:39` |
+| 14 | An async `apply` dispatched from a synchronous `fillBlock` | HIGH | 🚫 Removed | `extension/test/wiring.test.mjs` — "fillBlock's contract is synchronous" |
+| 15 | The click tripwire cancels the applicant's own trusted Submit | HIGH | 🚫 Removed | `extension/test/wiring.test.mjs`; `docs/PHASE-9-PLAN.md` CQ-1 |
+| 16 | `HTMLFormElement.submit()` fires no event, so no listener can see it | HIGH | 🚫 Removed | `docs/PHASE-9-PLAN.md` CQ-1 §2 |
+| 17 | `@@unique([domain, userId])` does not enforce one global row per domain | HIGH | ✅ Fixed | `web/prisma/schema.prisma:706-718` — `host` is the primary key, and there is no `userId` column |
+| 18 | `currentValue` blind to contenteditable and ARIA widgets, so it overwrites the user's own text | HIGH | 📐 Design-only | no `apply`/`verify` pair shipped; `extension/src/engine/filler.ts:63-127` writes native controls only |
+| 19 | Caller-supplied origin trusted by the service worker | HIGH | ✅ Fixed | `extension/src/background.ts:168-177`, `:186-190` |
+| 20 | `chrome.storage.session` is not reachable from a content script | HIGH | ✅ Fixed | `extension/src/content.ts:24-26` — only `chrome.runtime` is touched |
+| 21 | The pending-intent retry is unreachable and the enable flow can deadlock | HIGH | ⚠️ Open | popup-side repair path at `extension/src/popup/popup.ts:84-96`; the rest tracked privately |
+| 22 | `permissions.getAll()` includes built-ins; broad grants versus exact membership | HIGH | ✅ Fixed | `extension/src/sites/reconcile.ts:42-51`, `:77`; `extension/test/reconcile.test.mjs:45-57` |
+| 23 | The domain registry would be populated by an unprivileged endpoint | HIGH | ⚠️ Open | tracked privately |
+| 24 | `proposedByUserId` tiered DEFAULT on a domain-keyed row | HIGH | ✅ Fixed | `web/prisma/schema.prisma:706-718` — the column was never created |
+| 25 | The site-policy counter bumped from unprivileged routes on the admin lock row | HIGH | ✅ Fixed | `web/src/lib/admin/sites.ts:77`; `web/src/lib/sites/service.ts:40` reads only |
+| 26 | The admin repo scan does not read `lib/admin/` | HIGH | ✅ Fixed | `web/test/admin.test.mjs:105-113` — now also covers `lib/sites/` |
+| 27 | Two different host normalisers, with a spurious denial wired to teardown | HIGH | ⚠️ Open | the twins are corpus-pinned (`web/shared/host-corpus.json`; `web/test/host.test.mjs`; `extension/test/host.test.mjs`); the rest tracked privately |
+| 28 | The design is stale: both engine modules already exist, and the suite is 64 tests | HIGH | ✅ Fixed | `docs/PHASE-9-PLAN.md` §0 ground-truth table |
+| 29 | Replacing the name heuristic drops the only detector for oddly-named credential fields | HIGH | ✅ Fixed | `extension/src/engine/safety.ts:62`, `:158` — kept, not replaced |
+| 30 | The refusal rails are not wired into anything that runs in Chrome | HIGH | ✅ Fixed | `extension/src/adapters/seek.ts:78-79`; reachability pinned by `extension/test/wiring.test.mjs` |
+| 31 | The visibility farm test stubs the wrong function | HIGH | 📐 Design-only | no visibility rail exists in `extension/src`; corrected recipe at `docs/PHASE-9-PLAN.md` §F1 |
+| 32 | The ARIA combobox fixture is discoverable by no adapter in the repo | HIGH | 🚫 Removed | `extension/src/adapters/generic.ts:178`, `:319` — discovered, never operated |
+| 33 | `<option>` text is not site structure and must not be transmitted | HIGH | ✅ Fixed | `extension/src/engine/sanitise.ts:136` |
+| 34 | Extracting the old credential check would fork the rail | MEDIUM | ✅ Fixed | `extension/src/adapters/seek.ts:78-79`; asserted in `extension/test/wiring.test.mjs` |
+| 35 | The proposed byte-identity pin between the two shared modules is not implementable | MEDIUM | ⚠️ Open | behaviour corpus shipped for hosts (`web/shared/host-corpus.json`); the matcher corpus tracked privately |
+| 36 | The content script writes to the page and observes the whole tree before the gate | MEDIUM | ⚠️ Open | tracked privately |
+| 37 | Three live counterexamples to "never transmit field values from arbitrary sites" | MEDIUM | ⚠️ Open | the option-value fallback is dropped for the generic adapter (`extension/src/adapters/generic.ts:252`); the rest tracked privately |
+| 38 | New models untiered, and the boundary test spot-checks rather than enumerates | MEDIUM | ⚠️ Open | tier rows added at `web/src/lib/admin/lens.ts:43`, `:50`, `:62`; the enumeration test tracked privately |
+| 39 | The acceptance gate proves purity but nothing about inertness | MEDIUM | ✅ Fixed | `extension/test/wiring.test.mjs` — manifest `deepEqual`, bundle greps, banned identifiers |
+| 40 | A fabricated aside about a broken working tree | MEDIUM | ✅ Fixed | deleted; `docs/PHASE-9-PLAN.md` §0; `extension/src/content.ts:1` |
+| 41 | "The user can never locally disable the built-in site" is false, and was mandated as UI copy | MEDIUM | ✅ Fixed | `extension/src/popup/popup.ts:60-64` — the false copy never shipped |
+| 42 | The inertness suite has no positive control | MEDIUM | 📐 Design-only | two-proxy recipe at `docs/PHASE-9-PLAN.md` §F1; the suite is not built |
+| 43 | "The tests exercise the same bundled bytes" is false | MEDIUM | ✅ Fixed | `docs/PHASE-9-PLAN.md` §3; `extension/test/wiring.test.mjs` greps `dist/content.js` directly |
+| 44 | The model would fail `prisma validate`, and the migration ordering breaks the gate | MEDIUM | ✅ Fixed | `web/prisma/schema.prisma:65-66`; `web/prisma/migrations/4_phase9_sites/migration.sql` |
+| 45 | The single-`fetch(` assertion bounds the URL shape, not the destination | MEDIUM | ✅ Fixed | restated honestly in `docs/PHASE-9-PLAN.md` §3 |
+| 46 | `permissions.remove()` can revoke nothing, and its return value went unchecked | MEDIUM | ✅ Fixed | `extension/src/sites/registry.ts:126-136` — boolean checked, `contains` re-verified |
+| 47 | The profile fetch happens once per content-script lifetime, not per fill | MEDIUM | ✅ Fixed | `extension/src/content.ts:47`; pinned by `extension/test/wiring.test.mjs` |
+| 48 | The client truncates with a raw slice, above the server's own cap | MEDIUM | ✅ Fixed | `extension/src/engine/sanitise.ts:181` — returns `null` above the cap |
+| 49 | `parse5` is not a dependency of the web app | MEDIUM | ✅ Fixed | no server-side HTML parsing at all; `web/src/lib/sites/schema.ts:58-82` |
+| 50 | Bundle truncation at 50 rows, a racy cap, and no missing-domain rule | MEDIUM | ✅ Fixed | `web/src/lib/sites/service.ts:29-66`, `:93-99`; rule at `docs/PHASE-9-PLAN.md` D7 |
+| 51 | A stale client dropping to `detect` is not fail-closed | MEDIUM | 📐 Design-only | rule corrected to `off` at `docs/PHASE-9-PLAN.md` D7; the TTL path is not built |
+| 52 | The capped JSON reader collapses three failures and depends on `Content-Length` | MEDIUM | ✅ Fixed | `web/src/app/api/ext/adapters/feedback/route.ts:29-57` |
+| 53 | Zod 4: a predicate `.refine()` does not narrow, and `.strict()` is deprecated | MEDIUM | ✅ Fixed | `web/src/lib/sites/schema.ts:19-32` |
+| 54 | The proposed DDL is SQLite dialect against a Postgres-pinned migration set | MEDIUM | ✅ Fixed | `web/prisma/migrations/4_phase9_sites/migration.sql` |
+| 55 | There is no HTML parser in the web app to re-apply the allow-list | MEDIUM | ✅ Fixed | transport is a validated JSON tree; `web/src/lib/sites/skeleton.ts` |
+| 56 | The report model sits outside the privacy boundary, and `SET NULL` breaks its grant | MEDIUM | ✅ Fixed | `web/src/lib/admin/lens.ts:56-68`; `web/prisma/schema.prisma:741-757` |
+| 57 | The job title is the same leak as the job URL, from the same scrape | MEDIUM | ⚠️ Open | tracked privately |
+| 58 | The job URL is stored raw; the residual is at-rest, not at render | MEDIUM | ⚠️ Open | tracked privately — render-time stripping remains at `web/src/lib/admin/support.ts:157` |
+| 59 | Quarantine suppresses the text but keeps an unsalted hash of it | MEDIUM | ⚠️ Open | tracked privately — the new queue hashes structure only (`web/src/lib/sites/skeleton.ts:112`) |
+| 60 | The question-stats write path has no notion of domain status | MEDIUM | ⚠️ Open | tracked privately |
+| 61 | Credential refusal is per-scope while payment refusal is page-wide | MEDIUM | ⚠️ Open | tracked privately |
+| 62 | Bare `window.CSS`; a budget field holding a timestamp; orphaned configs | LOW | ✅ Fixed | `extension/src/adapters/labels.ts:52-57`; `extension/src/adapters/generic.ts:41-44`; `web/prisma/schema.prisma:717` |
+| 63 | The tab-freshness listener must not read the new URL | LOW | 📐 Design-only | constraint recorded at `docs/PHASE-9-PLAN.md` D2; no tab listener is built |
+| 64 | An overstated manifest claim, and no throttle on the hot gate | LOW | ⚠️ Open | the manifest uses `optional_host_permissions`; the throttle is tracked privately |
+| 65 | `ErrorEvent` has no entry in the tier table | LOW | ⚠️ Open | tracked privately |
+| 66 | `.catch()` on a client-supplied enum silently rewrites input | LOW | ✅ Fixed | `web/src/lib/sites/schema.ts:78-82` |
+| 67 | A strict `=== null` check would refuse every element the mechanism exists for | LOW | 🚫 Removed | no click vetting ships |
+| 68 | The repo grep is a lint, not a proof, and was described as one | LOW | ✅ Fixed | limits stated at `docs/PHASE-9-PLAN.md` §A3 and CQ-1 |
+| 69 | The site-specific path test makes the generic engine inert nearly everywhere | LOW | ⚠️ Open | tracked privately |
+| 70 | The permission-drift table is one-directional and omits browser restart | LOW | ⚠️ Open | `planReconcile` exists (`extension/src/sites/reconcile.ts:53`); the startup handler is tracked privately |
+
+The findings follow, unedited, in their original order — row *n* above is the *n*th `##` heading below.
+
+---
+
 ## [CRITICAL] Adapter
 **Claim:** The design lists panel.ts under "Verified NOT to change" and never revisits it. But the panel is rendered into the SITE'S OWN DOM, and it renders profile-derived answers and carries privileged buttons. Extending it to arbitrary origins hands any enabled site read AND write access to the user's answer library.
 

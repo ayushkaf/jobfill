@@ -1,3 +1,127 @@
+# Phase 6 — adversarial design review
+
+Findings from five independent attack lenses — `reseal`, `docker`,
+`postgres-parity`, `proxy-security`, `env-ops` — run against the Phase 6 **area
+designs**, before any Phase 6 code was written. `PHASE-6-PLAN.md` is the
+normative plan that resolved them, and commit `2fd3542` is the implementation.
+This file is kept so every fix stays traceable to the argument that produced it.
+
+## Resolution ledger
+
+> This document is an adversarial security review written against this codebase.
+> It is published with the status of every finding so it reads as a record of
+> work done, not as a list of live weaknesses. Status verified against the code
+> at commit `e9fd035` (2026-08-18), the head of `master` at publication.
+
+Three things worth knowing before reading the table:
+
+- **Most of what follows attacks a draft, not shipped code.** The five area
+  designs proposed a topology — a `migrator` compose service, an nginx config
+  full of sibling `location` blocks, a Layer-0 preflight bundle, a
+  `scripts/parity.sh` runner — and the review took it apart. What shipped is a
+  different and smaller shape: one app container with a migrate-then-verify
+  entrypoint, a host-level nginx with a single `location /`, and no preflight
+  bundle at all. Where a finding attacks a component that was never built, the
+  honest status is **Superseded** or **Not built**, not "fixed".
+- **Docker and nginx statuses are verified against the files, not against a
+  running system.** There is no Docker daemon and no nginx on the authoring
+  machine — `PHASE-6-PLAN.md` Step 13 says so explicitly and lists what that
+  leaves unproven. A ✅ on a Dockerfile row means the mechanism the finding
+  asked for is present in `Dockerfile` / `docker-compose.yml`, not that an image
+  has been built and watched to behave.
+- **Open means open.** Anything still live is named and marked, and then not
+  elaborated. The reasoning is tracked privately rather than published as a
+  recipe.
+
+**Legend** — ✅ Fixed: closed in the code, cited by file and line. ⚠️ Open: real
+and still live. ◻️ Superseded / Not built / Declined: the design under attack was
+abandoned or rebuilt, so there is nothing to close; declined items carry their
+reasoning in `PHASE-6-PLAN.md` Step 14.
+
+Rows are in document order — row *n* is the *n*-th finding below.
+
+| # | Finding | Severity | Status | Where |
+|---|---------|----------|--------|-------|
+| 1 | Concatenating two migration files before splitting breaks `db:invariants` on Postgres | CRITICAL | ✅ Fixed | splitter deleted — `web/scripts/db-invariants.mjs:59-99`, `:128-146` |
+| 2 | A permitted seal-only `UPDATE` could repaint every red row amber and zero the alarm | CRITICAL | ✅ Fixed | `web/src/lib/admin/audit.ts:364-366`, `web/src/lib/admin/seal.ts:78-98` |
+| 3 | The migrate image would carry no schema-engine, so the boot gate could never run | CRITICAL | ✅ Fixed | `Dockerfile:31`, `:88-93`; `deploy/entrypoint.sh:14` |
+| 4 | Documented seed and sweep commands silently discarded by the entrypoint | CRITICAL | ✅ Fixed | `deploy/entrypoint.sh:23`; `docs/DEPLOY.md` §4 |
+| 5 | The first seeded admin row sealed with an empty key — unverifiable forever | CRITICAL | ✅ Fixed | `web/scripts/seed-admin.mjs:36-45`; `docker-compose.yml:46-53` |
+| 6 | The boot-time invariants probe corrupted and deleted a real audit row | CRITICAL | ✅ Fixed | the probe row is now the script's own — `web/scripts/db-invariants.mjs:101`, `:152-155` |
+| 7 | Seeding ordered before anything proved the seal key matched the app's | CRITICAL | ✅ Fixed | `web/scripts/seed-admin.mjs:36-45`; key split at `web/src/lib/env.ts:45-59` |
+| 8 | `env()` is lazy, so a production guard throws per request instead of refusing to boot | CRITICAL | ⚠️ Open (partial) | the eager boot check was not built; `/api/health` reports `config: fail` → 503 (`web/src/app/api/health/route.ts:99-114`). Remainder tracked privately |
+| 9 | Counting forwarded hops cannot prove a request arrived through the proxy | CRITICAL | ✅ Fixed | `X-Real-IP` plus a shared token — `web/src/lib/net/client-ip.ts:38-96`; `docs/DEPLOY.md` §7 |
+| 10 | Pre-migration rows would read as tampered on the most likely upgrade path | HIGH | ✅ Fixed | fourth status `needs-migration` — `web/src/lib/admin/seal.ts:21`, `:98` |
+| 11 | The "0 rows under the old key" gate was unsatisfiable by the script's own output | HIGH | ✅ Fixed | the gate is now the backfill line — `web/scripts/audit-reseal.mjs:295-297`; `docs/DEPLOY.md` §6 |
+| 12 | Seal-invalid count taken from a display window, blind on any larger table | HIGH | ✅ Fixed | whole-table census — `web/src/lib/admin/audit.ts:210-278` (the on-page banner remains scoped to its 200 displayed rows) |
+| 13 | A shared seal module under `src/` would not exist in the standalone image | HIGH | ✅ Fixed | `web/shared/seal-core.mjs`, copied at `Dockerfile:133` |
+| 14 | A live local Postgres cluster would be baked into an image layer | HIGH | ✅ Fixed | `.dockerignore:6`; `.gitignore` |
+| 15 | The documented retention command named a script that does not exist | HIGH | ✅ Fixed | `docs/DEPLOY.md` §5 now calls `web/scripts/sweep.mjs` |
+| 16 | `migration_lock.toml` absent — `migrate deploy` dies on deploy #1 | HIGH | ✅ Fixed | `web/prisma/migrations/migration_lock.toml`, committed |
+| 17 | The flagship parity assertion is impossible on the dev engine | HIGH | ◻️ Superseded | split into engine-agnostic and engine-specific halves — `PHASE-6-PLAN.md` Step 10.2; the parity runner remains a procedure, not a shipped file |
+| 18 | A `git diff --exit-code` gate on a machine-rewritten schema line | HIGH | ◻️ Superseded | replaced by a content check — `PHASE-6-PLAN.md` Step 10.1; the image selects the provider explicitly at `Dockerfile:52-58` |
+| 19 | `execFileSync('npx', …)` throws ENOENT on the Windows dev machine | HIGH | ✅ Fixed | that path was removed; the CLI is invoked through Node — `deploy/entrypoint.sh:14` |
+| 20 | A drift check whose natural remedy bricks every applied database | HIGH | ⚠️ Open (doc) | the "never edit an applied migration" warning specified in `PHASE-6-PLAN.md` Step 10.1 has not landed in `docs/DEPLOY.md` §3 |
+| 21 | The test helper suspends Postgres triggers outside a transaction | HIGH | ⚠️ Open | test harness only, and needs database access — tracked privately |
+| 22 | Hard UTC and collation gates reject the Docker-free parity engine | HIGH | ◻️ Superseded | per-connection UTC adopted instead — `web/scripts/db-invariants.mjs:50-56` |
+| 23 | The intended per-IP rate limiting leaves the highest-risk surfaces unlimited | HIGH | ⚠️ Open (partly fixed) | an application-layer limiter now covers `/api/auth/{login,resend,verify}` — `web/src/lib/net/rate-limit.ts:112`, `:122`; `web/src/app/api/auth/login/route.ts:33-55`. There is still no nginx `limit_req` and no limiter on `/api/ext/*` — tracked privately |
+| 24 | Per-location `add_header` cancels inherited HSTS for the extension surface | HIGH | ◻️ Superseded | the shipped config has one `location /` and no per-location `add_header` — `docs/DEPLOY.md` §7 |
+| 25 | The CORS fallback map would reflect an arbitrary origin on real responses | HIGH | ◻️ Superseded | no CORS map shipped; the app-side allowlist is unchanged — `web/src/lib/ext/cors.ts:15` |
+| 26 | A strict CSP would break `next dev` on first load and then be deleted | HIGH | ✅ Fixed | dev-only branch — `web/src/middleware.ts:48` |
+| 27 | The loopback healthcheck can never pass, because Next binds `$HOSTNAME` | HIGH | ✅ Fixed | `Dockerfile:102`, `:148` |
+| 28 | An unresolvable upstream and a missing certificate block the first `compose up` | HIGH | ◻️ Superseded | nginx is host-level and proxies to `127.0.0.1:3000`; certbot documented — `docs/DEPLOY.md` §7 |
+| 29 | The Layer-0 preflight bundle cannot be built as specified | HIGH | ◻️ Not built | no preflight bundle shipped; the configuration check lives in the health route — `web/src/app/api/health/route.ts:99-114` |
+| 30 | Dockerfile and compose file were prescribed but never listed as deliverables | HIGH | ✅ Fixed | `Dockerfile`, `docker-compose.yml` |
+| 31 | Storage writability made fatal without deciding container uid or volume owner | HIGH | ✅ Fixed | fixed uid — `Dockerfile:107-108`, `:142-145`; named volume — `docker-compose.yml:72` |
+| 32 | The invariants step ran after the swap, opening an unprotected window | HIGH | ✅ Fixed | the gate precedes `exec` — `deploy/entrypoint.sh:13-23`; verify-only on Postgres — `web/scripts/db-invariants.mjs:128-134` |
+| 33 | The destructive probe was scheduled into two more runbooks | HIGH | ✅ Fixed | as row 6 — `web/scripts/db-invariants.mjs:152-155` |
+| 34 | `verifySeal` reading keys from `env()` makes the rotation test unwritable | HIGH | ✅ Fixed | the key ring is a parameter — `web/src/lib/admin/seal.ts:31-47`, `:78` |
+| 35 | The previous-key slot doubled as the legacy-key slot | MEDIUM | ✅ Fixed | two independent verify-only slots — `web/src/lib/env.ts:54-59`; `web/shared/seal-core.mjs:149` |
+| 36 | A model-level `sealKeyId` default makes a forgotten field permanent | MEDIUM | ⚠️ Open (declined) | declined with reasoning in `PHASE-6-PLAN.md` Step 14.2, but the compensating repo scan it promises does not exist. Structurally contained: one writer, `web/src/lib/admin/audit.ts:136-160` |
+| 37 | `db push` can drop the SQLite triggers with nothing to reinstall them | MEDIUM | ⚠️ Open | development machines only — tracked privately |
+| 38 | The probes could not tell "the trigger fired" from "the SQL errored" | MEDIUM | ✅ Fixed | the error text is asserted — `web/scripts/db-invariants.mjs:157-164` |
+| 39 | The seal summary would recompute every HMAC on every admin page render | MEDIUM | ✅ Fixed | `groupBy` plus a 60 s memo — `web/src/lib/admin/audit.ts:203-215`, `:276-278` |
+| 40 | The reseal script cannot call `env()`, so its checks would be a fourth copy | MEDIUM | ✅ Fixed | one shared implementation — `web/shared/seal-core.mjs:149`, used at `web/src/lib/env.ts:198` and `web/scripts/audit-reseal.mjs:80` |
+| 41 | The repo scans cannot see `.mjs`, so the shared seal module is unpoliced | MEDIUM | ⚠️ Open | `web/test/admin.test.mjs:83-91` — tracked privately |
+| 42 | The design cited a module that does not exist and misquoted the manifest | MEDIUM | ◻️ Correction | both modules exist today — `web/src/lib/ext/cors.ts`, `web/src/lib/http.ts` |
+| 43 | A Compose override cannot drop a published port | MEDIUM | ◻️ Superseded | no override file shipped; the base file binds loopback — `docker-compose.yml:74-77` |
+| 44 | `SMTP_PORT=587` with `SMTP_SECURE=true` hangs the mail handshake | MEDIUM | ⚠️ Open | `deploy/env.compose.example:37-38` still ships the contradiction (`web/.env.example:43-44` is correct) |
+| 45 | The health route buys no operational gain and adds a database round-trip | MEDIUM | ◻️ Declined | `PHASE-6-PLAN.md` Step 14.1; the probes are coalesced and time-boxed — `web/src/app/api/health/route.ts:39-97` |
+| 46 | The builder stage faked only `DATABASE_URL`, so a future page breaks the image build | MEDIUM | ✅ Fixed | `Dockerfile:60-67` |
+| 47 | The compose `db` service as sketched would not boot | MEDIUM | ✅ Fixed | password required, healthcheck, named volume — `docker-compose.yml:11-34`, `:41-44` |
+| 48 | "No text ordering reaches the database" is false | MEDIUM | ◻️ Correction | corrected in `PHASE-6-PLAN.md` Step 10.3; no cross-engine test pins it, and every value is ASCII |
+| 49 | The probe could not distinguish "blocked" from "the probe INSERT failed" | MEDIUM | ✅ Fixed | the INSERT sits outside `attempt()` — `web/scripts/db-invariants.mjs:152-164` |
+| 50 | "Triggers exist by name" passes on a table whose triggers are disabled | MEDIUM | ✅ Fixed | verification is behavioural, so a disabled trigger reads as a failure — `web/scripts/db-invariants.mjs:166-188` |
+| 51 | The same-database guard can false-pass and leaks a user per run | MEDIUM | ◻️ Not shipped | the e2e harness lives outside this repository; corrections recorded in `PHASE-6-PLAN.md` Step 10.5 |
+| 52 | The seal-failure gate is vacuously green when it matches nothing | MEDIUM | ◻️ Not shipped | as row 51 |
+| 53 | The `APPLY` flag was introduced but never defined | MEDIUM | ✅ Fixed | `web/scripts/db-invariants.mjs:46-47`; documented in `docs/DEPLOY.md` §3 |
+| 54 | Nothing typechecks under both generated clients | MEDIUM | ⚠️ Open (process) | `PHASE-6-PLAN.md` Step 10.6 is not automated; the API it protects is unused today |
+| 55 | Probe coalescing manufactures a false 503 for concurrent monitors | MEDIUM | ✅ Fixed | the in-flight promise is shared, not rejected — `web/src/app/api/health/route.ts:39-69` |
+| 56 | Health cannot see `env()` throwing, or migrations never applied | MEDIUM | ✅ Fixed | `web/src/app/api/health/route.ts:59`, `:99-114` |
+| 57 | The client-side AI deadline is several times looser than the proxy's | MEDIUM | ⚠️ Open | `web/src/lib/ai/client.ts` sets neither a timeout nor a retry cap — tracked privately |
+| 58 | The storage probe had neither the declared timeout nor coalescing | MEDIUM | ✅ Fixed | `web/src/app/api/health/route.ts:72-97` |
+| 59 | The intended auth limits would 429 the acceptance suite | MEDIUM | ◻️ Not applicable yet | no nginx limits shipped; the app-layer limit applies per trusted IP only — `web/src/lib/net/rate-limit.ts:112`. Revisit with row 23 |
+| 60 | The nonce comment misattributes the mechanism Next actually reads | MEDIUM | ✅ Fixed | `web/src/middleware.ts:74-79` |
+| 61 | `Host` omitted from the proxy header set | MEDIUM | ✅ Fixed | `docs/DEPLOY.md` §7 |
+| 62 | A closed-vocabulary health body leaves no way to diagnose the first-boot failure | MEDIUM | ✅ Fixed | errno-only logging, body unchanged — `web/src/app/api/health/route.ts:62`, `:89` |
+| 63 | The `pg_restore --clean` warning names a mechanism that does not fire | MEDIUM | ✅ Fixed | rewritten, and the verification step made mandatory — `docs/DEPLOY.md` §9 |
+| 64 | The boot check would open a second Prisma pool in production | MEDIUM | ◻️ Not built | there is no `src/lib/boot.ts` and no `instrumentation.ts` |
+| 65 | Layer 1 exits only after the socket is already bound | MEDIUM | ◻️ Not built | recorded in `PHASE-6-PLAN.md` Step 5.2 |
+| 66 | `outputFileTracingRoot` evaluates to a non-path on Windows | MEDIUM | ✅ Fixed | `web/next.config.mjs:11` |
+| 67 | The seal computation was about to be duplicated a third time | MEDIUM | ✅ Fixed | one definition, imported by all three consumers — `web/shared/seal-core.mjs` |
+| 68 | The DEPLOY.md renumbering collides with three existing sections | MEDIUM | ✅ Fixed | §1–§12, with the hard constraints last — `docs/DEPLOY.md` |
+| 69 | "Required in every environment" contradicts "the example file parses clean" | MEDIUM | ✅ Fixed | `web/.env.example:53`; production refuses the published placeholders — `web/src/lib/env.ts:164-190` |
+| 70 | A reseal written with `node-postgres` would silently destroy every seal | CRITICAL | ✅ Fixed | Prisma only, with a round-trip guard before any write — `web/scripts/audit-reseal.mjs:118-127`; UTC pinned at `web/scripts/db-invariants.mjs:50-56` |
+
+The sixteen `[LOW]` entries are not tabulated. They are corrections, size
+estimates, and two entries that exist only to record "verified sound, do not
+relitigate". The substantive ones landed with the rest of Phase 6 — the
+`outputFileTracingRoot` fix (row 66), the dead `try/catch` removed and replaced
+with an accurate comment (`web/shared/seal-core.mjs:105-115`), and
+`migration_lock.toml` committed (row 16). None of them is an open weakness.
+
+---
+
 ## [CRITICAL] reseal
 **Claim:** §2.7: "POSTGRES becomes the concatenation of 1_audit_log_immutable and 3_audit_log_seal_rewrite, in that order." This breaks db-invariants.mjs outright on Postgres.
 **Evidence:** web/scripts/db-invariants.mjs:52-59 splits the migration text with /;\s*(?=(?:[^$]|\$[^$])*$)/ — a lookahead that only splits on semicolons with no `$$` remaining in the string. I ran the real file through it: migration 1 alone yields 7 statements; migration 1 concatenated with a migration 3 that contains a `$$`-quoted plpgsql body yields 3, where statement 0 is a 2686-char blob containing 15 semicolons and BOTH function bodies plus the no_update/no_delete/no_truncate CREATE TRIGGERs. Prisma's $executeRawUnsafe (line 63) cannot run multiple commands in one prepared statement — which is precisely why this splitter exists. `npm run db:invariants` throws before printing anything, exit non-zero, and on a Postgres box the no_delete and no_truncate triggers are never installed by this path.

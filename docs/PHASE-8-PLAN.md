@@ -8,6 +8,82 @@ Read all seven files plus `db.ts`, `middleware.ts`, `.eslintrc.json`, `package.j
 
 # PHASE 8 — FINAL IMPLEMENTATION PLAN
 
+## Resolution ledger
+
+> This document is the plan Phase 8 was built from, published alongside the adversarial reviews it
+> answers (`PHASE-8-ATTACKS.md`, which carries its own ledger with the status of all 48 findings).
+> A plan states intent, and intent and code drift. The table below records which of this plan's
+> load-bearing commitments are actually present in the shipped code, verified by reading it at
+> commit `e9fd035` (18 August 2026). Where the prose below says something the code does not do, the
+> correction is listed here **and** the sentence itself has been rewritten in place rather than left
+> standing — a plan that asserts a control it does not have is the same failure as a security
+> finding published with no status.
+>
+> Anything still open is named without restating how to reach it.
+
+| # | Commitment | Status | Where |
+|---|------------|--------|-------|
+| 1 | Register Branch 1 hands out no usable pending cookie (§ROLES_AND_REVOCATION 0) | ✅ Shipped | `web/src/app/api/auth/register/route.ts:45-62` — a decoy cookie bound to a subject that does not exist, so the enumeration property is kept and the takeover is not |
+| 2 | `roleMutex` taken first in every role/enable mutation, in one module (§3) | ✅ Shipped | `web/src/lib/admin/roles.ts:36-41` |
+| 3 | The ≥1-admin count requires verified **and** enabled (§3) | ✅ Shipped | `web/src/lib/admin/roles.ts:22-26` |
+| 4 | `setRole` refuses to promote an unverified account (§3) | ✅ Shipped | `web/src/lib/admin/roles.ts:70-71`; `web/scripts/seed-admin.mjs` refuses the same case |
+| 5 | The guard is asserted per leaf, never per layout (§PRIVACY_PROJECTIONS 4) | ✅ Shipped | `web/src/lib/admin/guard.ts:42-63`; no `route.ts` under `(admin)`, no `'use server'` in `web/src` |
+| 6 | `SessionClaims` carries `epoch`; a pre-epoch cookie fails closed (§1) | ✅ Shipped | `web/src/lib/auth/session.ts:60,106-111,150` |
+| 7 | One normative tier table, iterated by the boundary test (§PRIVACY_PROJECTIONS 1, 8) | ✅ Shipped | `web/src/lib/admin/lens.ts:60-140`; `web/test/admin.test.mjs:256-292` |
+| 8 | The support lens is parameterised by field group; no omnibus reader (§6) | ✅ Shipped | `web/src/lib/admin/support.ts:83-91,263-320`; `web/test/admin.test.mjs:566` |
+| 9 | k folded per cell, inside the query layer (§7) | ✅ Shipped | `web/src/lib/admin/aggregates.ts:60-61` |
+| 10 | No admin projection selects a NEVER column; the derived values are materialised at write time (§3) | ✅ Shipped | `web/src/lib/admin/lens.ts:79,153,272-297`; `web/test/admin.test.mjs:282` |
+| 11 | The audit row is committed before the capability exists (§AUDIT_LOG 2) | ✅ Shipped | `web/src/lib/admin/support.ts:184-242` |
+| 12 | AuditLog append-only in four layers (§AUDIT_LOG 3) | ⚠️ Three of the four | `web/src/lib/db.ts:14-41`, `web/prisma/migrations/1_audit_log_immutable/`, `web/test/admin.test.mjs:117-195`. The module boundary is still not enforced over `web/scripts/` — see correction (c) |
+| 13 | The hash chain is the cuttable piece (§AUDIT_LOG 3) | ✅ Cut, as planned | Replaced by a per-row HMAC keyed outside the database: `web/src/lib/admin/seal.ts`, `web/shared/seal-core.mjs` |
+| 14 | `disabledAt` enforced on `/login`, `/resend` and `/verify` (§4) | ✅ Shipped, with one deliberate placement change | see correction (a) |
+| 15 | `db-invariants` wired into `predev`, `db:push`, `db:migrate`, `db:deploy` and `seed:admin`, plus a boot probe in `db.ts` (§AUDIT_LOG 3) | ⚠️ Not as written | see correction (b) |
+| 16 | The invariants script creates the `AppConfig` singleton (§AUDIT_LOG 3) | ⚠️ Not as written | see correction (d) |
+| 17 | A 14-day `QuestionSeen` sweep, adopted in place of salt rotation (§Medium/low findings) | ⚠️ Not shipped | see correction (e) |
+| 18 | `REPORT_TZ` compared against the stored `dayKeyTz` at boot (§SCHEMA, §AUDIT_LOG 3) | ⚠️ Not shipped | the zone lives in `AppConfig.dayKeyTz` and is read through `web/src/lib/admin/flags.ts:23,37`; nothing compares it to prior keys or warns on a change |
+| 19 | `scripts/backfill-phase8.mjs` | ➖ Not shipped | the permanent health tile did ship (`web/src/lib/admin/aggregates.ts:215`), so an un-backfilled table is visible rather than silent |
+| 20 | `stats.export` / `audit.export` | ➖ Not built | no export surface exists in `web/src` |
+| 21 | Bind the OTP row to the pending cookie (a `challengeId` on `OtpCode`) | ⚠️ Open | tracked privately |
+| 22 | An audit row on admin session issuance | ⚠️ Open | the vocabulary entry exists at `web/src/lib/admin/audit.ts:28`; nothing writes it |
+
+### Where this document and the code disagree
+
+Five statements in the text below described a control that did not ship in the form written. Each
+is corrected in place; they are collected here so the delta is legible without re-reading the plan.
+
+**(a) `disabledAt` on the auth flow (§ROLES_AND_REVOCATION 4).** The plan said login returns its
+403 *before* `checkSendRate`/`issueOtp`, which implied *before the password is checked*. The code
+places it after password verification and before the mailer, on purpose: a 403 handed to an
+unauthenticated caller is a disabled-account enumeration oracle. The substance the plan wanted — a
+banned account can no longer make the server send it mail, and never reaches `startSession` — holds
+either way. The sentence has been rewritten to describe the real order and the reason for it.
+
+**(b) Wiring of `db-invariants` (§AUDIT_LOG 3).** The script exists and does what the plan asked of
+it — provider-branched, idempotent, and it proves the rule by attempting the forbidden writes rather
+than by reading DDL (`web/scripts/db-invariants.mjs`, exercised at `web/test/admin.test.mjs:170`).
+It is **not** wired into `predev`, `db:push` or `db:migrate`, and `web/src/lib/db.ts` runs no
+boot-time trigger probe and prints no startup banner. In deployment it runs from the migrate
+entrypoint (`docs/DEPLOY.md`), so production is covered; a developer's `db:push` is not.
+
+**(c) The `scripts/` exemption (§AUDIT_LOG 3).** `web/.eslintrc.json` still carries
+`"ignorePatterns": [..., "scripts/"]`, and the standalone scripts construct their own Prisma client
+rather than importing the extended one. Layers 2 and 3 remain in force; layer 1 does not extend to
+that tree. This is an insider control — it needs shell access to the host — and it is the same
+finding as ledger row 3 in `PHASE-8-ATTACKS.md`. Tracked privately.
+
+**(d) Creation of the `AppConfig` singleton (§AUDIT_LOG 3).** The invariants script does not create
+it. `ensureAppConfig()` exists at `web/src/lib/admin/flags.ts:41-47` but has no caller, so in
+practice the row is created by `web/scripts/seed-admin.mjs:63-66` alone. A database that never ran
+`seed:admin` still fails closed on every role mutation, which is the correct direction, but it fails
+as a generic 500 rather than the named error this plan specified.
+
+**(e) The `QuestionSeen` sweep (§Medium/low findings not fixed).** The plan records a 14-day sweep
+as adopted in exchange for declining salt rotation. Neither shipped: `web/scripts/sweep.mjs:124-127`
+deliberately leaves the table alone. What did ship is a *per-question* salt rather than a global one
+(`QuestionSeen` in `web/prisma/schema.prisma`), which narrows the residual risk without closing it.
+
+---
+
 **Normative artifact.** This document supersedes the three proposals. Where they disagreed (tier of `Profile.name` / `ApiToken.label` / document filenames, goldmine source table, value of k, `SessionClaims` shape, `AuditLog` model, support-view expiry), the resolution here is the only one. `docs/PHASE-8-PRIVACY.md` is this text; the boundary test iterates the tier table in §PRIVACY_PROJECTIONS rather than a hand-written constant, so "the documents disagreed" cannot become a shipping decision.
 
 **The rule, in one paragraph.** An admin is an operator: they act on accounts and read aggregates. Every column is assigned to exactly one of `DEFAULT` / `SUPPORT` / `NEVER`, and that assignment lives as a frozen Prisma `select` in one module. Admin pages and routes are structurally incapable of importing `@/lib/db`. Reading a `SUPPORT` field requires a capability value that cannot be constructed without an `AuditLog` row already committed, and the capability is parameterised by field group so the log cannot attest to a narrower read than occurred. No admin path selects a `NEVER` column at all — the derived values that used to require it are materialised at write time.
@@ -1600,7 +1676,7 @@ All five `/api/ext/*` routes change by two lines each. The compiler finds every 
 
 Extension side: `background.ts` treats 403 as **terminal** — clears the cached profile, stops retrying, shows the server's message once. No re-pair prompt, no backoff loop.
 
-**`disabledAt` is also checked in `/api/auth/login`, `/api/auth/resend` and `/api/auth/verify`.** Without it a disabled account still completes both factors: correct password → OTP email sent (mailer cost on a channel the operator thought was closed) → `verify` sets `emailVerifiedAt` and calls `startSession`, quietly re-verifying an account that was just shut down; then `(app)/layout.tsx` bounces to `/login`, middleware bounces back to `/dashboard`, and the user is in a silent redirect loop, never learning why — which is exactly what `disabledReason` exists to prevent. Login returns a distinct 403 **before** `checkSendRate`/`issueOtp`, so a disabled account never causes mail to be sent.
+**`disabledAt` is also checked in `/api/auth/login`, `/api/auth/resend` and `/api/auth/verify`.** Without it a disabled account still completes both factors: correct password → OTP email sent (mailer cost on a channel the operator thought was closed) → `verify` sets `emailVerifiedAt` and calls `startSession`, quietly re-verifying an account that was just shut down; then `(app)/layout.tsx` bounces to `/login`, middleware bounces back to `/dashboard`, and the user is in a silent redirect loop, never learning why — which is exactly what `disabledReason` exists to prevent. In `/api/auth/resend` (`route.ts:38`) and `/api/auth/verify` (`route.ts:61`) the check is the first thing after the user row is loaded. In `/api/auth/login` (`route.ts:83`) it deliberately sits **after** the password is verified and before `checkSendRate`/`issueOtp`, not before both: answering "this account is disabled" to a caller who has proved nothing is a disabled-account enumeration oracle, reachable by anyone who can guess an address. Placed where it is, the 403 is only reachable by someone who already holds the credential, and it still lands early enough to do the work the check exists for — a banned account can no longer make the server send it mail, and it never reaches `startSession`.
 
 ### 5. The revocation matrix
 
@@ -1882,7 +1958,7 @@ Single harness: `"test": "node test/build-test-bundle.mjs && node --test test/*.
 
 ### Medium/low findings not fixed, and why
 
-Everything raised at critical and high is fixed above. Two low items are deliberately declined:
+Every critical and high finding is answered above **as a plan**. What actually shipped against each of them is recorded in the Resolution ledger at the top of this document and, finding by finding, in `PHASE-8-ATTACKS.md` — read those for status rather than this sentence. Two low items are deliberately declined:
 
 - **Rotating `QUESTION_STAT_SALT` on a schedule.** Declined. Rotation resets distinct-user counting, so a scheduled rotation permanently caps the goldmine's usefulness in exchange for hardening a residual risk that already requires root on the operator's own VPS. The 14-day `QuestionSeen` sweep (adopted) delivers most of the benefit with none of the cost. Documented as a manual option for anyone who wants it.
 - **A retention policy for `AuditLog`.** Declined by design, not by omission — see `AUDIT_LOG` §3.

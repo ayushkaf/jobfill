@@ -43,6 +43,8 @@ export const decideQuestionSchema = z.object({
 });
 
 export const decideRequestSchema = z.object({
+  /** Resolved to a site policy server-side. See extHostSchema in ext.ts. */
+  host: z.string().trim().toLowerCase().min(1, 'host is required.').max(253),
   jobTitle: z.string().trim().max(300).optional().nullable(),
   jobUrl: z.string().trim().max(2000).optional().nullable(),
   jobDescription: z.string().max(20000).optional().nullable(),

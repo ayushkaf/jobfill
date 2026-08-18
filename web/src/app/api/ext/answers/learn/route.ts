@@ -1,5 +1,6 @@
 import { authenticateExtDetailed } from '@/lib/ext/tokens';
 import { extFail, extOk, preflight } from '@/lib/ext/cors';
+import { resolveSitePolicy, requireFillableSite } from '@/lib/sites/policy';
 import { learnAnswer } from '@/lib/answer-rules';
 import { getActiveProfile, ownsProfile } from '@/lib/profiles';
 import { learnSchema } from '@/lib/validation/ext';
@@ -34,6 +35,19 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return extFail(req, 400, parsed.error.issues[0]?.message ?? 'Invalid request.');
   }
+
+  /**
+   * Stage D3 — the site gate, enforced SERVER-side.
+   *
+   * The extension runs the same gate before it transmits, but a client-side
+   * check is a courtesy, not a control: the caller holds an API token and can
+   * send whatever it likes. This endpoint carries page content, so it is gated on
+   * requireFillableSite — a detection-only pass must never reach it, which is
+   * precisely the promise "detection-only gates transmission" makes.
+   */
+  const policy = await resolveSitePolicy(identity.userId, parsed.data.host);
+  const gate = requireFillableSite(policy);
+  if (!gate.allowed) return extFail(req, gate.status, gate.message, gate.code);
 
   // An explicit profileId must still belong to the caller.
   let profileId = parsed.data.profileId;
