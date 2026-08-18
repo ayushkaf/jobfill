@@ -3,6 +3,8 @@ import { fail, ok, readJson, serverError } from '@/lib/http';
 import { consumeOtp } from '@/lib/auth/otp';
 import { clearPending, getPending, startSession } from '@/lib/auth/session';
 import { verifySchema } from '@/lib/validation/auth';
+import { ipLimitKey } from '@/lib/net/client-ip';
+import { AUTH_IP_RULE, consumeLimit } from '@/lib/net/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -14,6 +16,14 @@ export const runtime = 'nodejs';
 export async function POST(req: Request) {
   const parsed = await readJson(req, verifySchema);
   if (!parsed.ok) return parsed.response;
+
+  const ipKey = ipLimitKey(req.headers);
+  if (ipKey) {
+    const ipGate = consumeLimit(`${ipKey}:auth`, AUTH_IP_RULE);
+    if (!ipGate.allowed) {
+      return fail(429, `Too many attempts. Try again in ${ipGate.retryAfterSeconds} seconds.`);
+    }
+  }
 
   try {
     const pending = await getPending();
@@ -38,11 +48,19 @@ export async function POST(req: Request) {
 
     const user = await prisma.user.findUnique({
       where: { id: pending.userId },
-      select: { id: true, email: true, emailVerifiedAt: true },
+      select: { id: true, email: true, emailVerifiedAt: true, disabledAt: true },
     });
     if (!user) {
       await clearPending();
       return fail(401, 'Your verification session expired. Please sign in again.');
+    }
+
+    // A correct second factor must still not mint a session for a banned
+    // account. Without this the session is issued and then dies at the guard in
+    // session.ts, producing the silent /login <-> /dashboard redirect loop.
+    if (user.disabledAt) {
+      await clearPending();
+      return fail(403, 'This account has been disabled.');
     }
 
     if (!user.emailVerifiedAt) {

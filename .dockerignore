@@ -6,7 +6,11 @@ node_modules
 **/.next
 **/dist
 **/.pg-local
-**/storage
+# The UPLOADS directory, by exact path — never `**/storage`. That pattern also
+# matched `web/src/lib/storage/`, which is source code, so the module was
+# silently left out of the build context and Next failed three steps later with
+# "Can't resolve '@/lib/storage'".
+web/storage
 **/*.db
 **/*.db-journal
 .env

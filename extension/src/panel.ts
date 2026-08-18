@@ -11,6 +11,41 @@ import type { ActiveProfileResponse, FillOutcome } from './shared/types';
  */
 
 const PANEL_ID = 'jobfill-panel';
+/** Light-DOM host element. Everything visible lives in its CLOSED shadow root. */
+const PANEL_HOST_ID = 'jobfill-panel-host';
+
+/**
+ * The live shadow root, held here because a closed root is deliberately
+ * unreachable any other way: `host.shadowRoot` is null for everyone, including
+ * us. Page script cannot read this binding — a content script runs in an
+ * isolated world, so the page has no handle on this module.
+ */
+let activeRoot: ShadowRoot | null = null;
+
+/** The panel's shadow root, or null when no panel is mounted. Test-facing. */
+export function panelRoot(): ShadowRoot | null {
+  return activeRoot;
+}
+
+/**
+ * Every panel control is bound through this rather than addEventListener.
+ *
+ * The panel sits in a closed shadow root so the page cannot query into it, but
+ * a page can still dispatch a synthetic event at the host and let it retarget
+ * inside. `isTrusted` is set by the user agent and is false for anything
+ * script-dispatched; it is readonly, so a page cannot forge it. Without this
+ * guard a page could click "Save as rule" on the applicant's behalf and write
+ * an attacker-chosen answer into their library.
+ */
+function onUserClick(
+  node: HTMLElement,
+  handler: (event: MouseEvent) => void | Promise<void>,
+): void {
+  node.addEventListener('click', (event) => {
+    if (!event.isTrusted) return;
+    void handler(event as MouseEvent);
+  });
+}
 
 export interface PanelCallbacks {
   onRefill: () => void;
@@ -83,7 +118,12 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 export function removePanel(doc: Document): void {
+  doc.getElementById(PANEL_HOST_ID)?.remove();
+  // Older builds mounted the panel directly in the light DOM; clear that too so
+  // an upgrade in a long-lived tab doesn't leave an unguarded panel behind.
   doc.getElementById(PANEL_ID)?.remove();
+  doc.getElementById('jobfill-panel-css')?.remove();
+  activeRoot = null;
 }
 
 export function renderPanel(
@@ -96,12 +136,6 @@ export function renderPanel(
 ): void {
   removePanel(doc);
 
-  if (!doc.getElementById('jobfill-panel-css')) {
-    const style = el(doc, 'style');
-    style.id = 'jobfill-panel-css';
-    style.textContent = PANEL_CSS;
-    (doc.head ?? doc.documentElement).appendChild(style);
-  }
 
   const filled = outcomes.filter((o) => o.status === 'filled');
   const needsYou = outcomes.filter((o) => o.status !== 'filled');
@@ -121,7 +155,7 @@ export function renderPanel(
   title.append(doc.createTextNode('Job'), el(doc, 'span', undefined, 'Fill'));
   const close = el(doc, 'button', 'jf-ghost', '✕');
   close.title = 'Hide panel';
-  close.addEventListener('click', () => removePanel(doc));
+  onUserClick(close, () => removePanel(doc));
   head.append(title, close);
 
   // --- body ---------------------------------------------------------------
@@ -173,7 +207,7 @@ export function renderPanel(
 
       const question = el(doc, 'div', 'jf-q', outcome.block.text);
       question.title = 'Scroll to this question';
-      question.addEventListener('click', () => callbacks.onFocusBlock(outcome));
+      onUserClick(question, () => callbacks.onFocusBlock(outcome));
       item.append(question);
 
       // If the engine looked at this and declined, say so — "your profile
@@ -195,7 +229,7 @@ export function renderPanel(
       const save = el(doc, 'button', undefined, 'Save as rule');
       const feedback = el(doc, 'div');
 
-      save.addEventListener('click', async () => {
+      onUserClick(save, async () => {
         const answer = input.value.trim();
         if (!answer) {
           feedback.className = 'jf-err';
@@ -235,7 +269,7 @@ export function renderPanel(
       const item = el(doc, 'div', 'jf-item');
 
       const question = el(doc, 'div', 'jf-q', outcome.block.text);
-      question.addEventListener('click', () => callbacks.onFocusBlock(outcome));
+      onUserClick(question, () => callbacks.onFocusBlock(outcome));
 
       const answer = el(doc, 'div', undefined, outcome.answer ?? '');
       answer.style.color = '#7dd3fc';
@@ -258,7 +292,7 @@ export function renderPanel(
       const approve = el(doc, 'button', undefined, 'Approve & save');
       const feedback = el(doc, 'div');
 
-      approve.addEventListener('click', async () => {
+      onUserClick(approve, async () => {
         const current = currentValue(outcome.block);
         if (!current) {
           feedback.className = 'jf-err';
@@ -294,7 +328,7 @@ export function renderPanel(
     for (const outcome of fromRules) {
       const item = el(doc, 'div', 'jf-item');
       const question = el(doc, 'div', 'jf-q', outcome.block.text);
-      question.addEventListener('click', () => callbacks.onFocusBlock(outcome));
+      onUserClick(question, () => callbacks.onFocusBlock(outcome));
       const answer = el(doc, 'div', undefined, outcome.answer ?? '');
       answer.style.color = '#4ade80';
       item.append(question, answer);
@@ -305,7 +339,7 @@ export function renderPanel(
   // --- footer -------------------------------------------------------------
   const foot = el(doc, 'div', 'jf-foot');
   const refill = el(doc, 'button', undefined, 'Fill again');
-  refill.addEventListener('click', callbacks.onRefill);
+  onUserClick(refill, () => callbacks.onRefill());
   foot.append(refill);
 
   const warn = el(
@@ -316,5 +350,24 @@ export function renderPanel(
   );
 
   panel.append(head, body, foot, warn);
-  (doc.body ?? doc.documentElement).appendChild(panel);
+
+  // Mount into a CLOSED shadow root. The panel displays the applicant's name,
+  // their default resume label and every answer the engine produced; in the
+  // light DOM the host page could read all of it with a single
+  // getElementById(...).innerText, and could drive our buttons with synthetic
+  // clicks. A closed root makes the subtree unqueryable from the page, and
+  // onUserClick() rejects any event the user did not actually generate.
+  const host = el(doc, 'div');
+  host.id = PANEL_HOST_ID;
+  // Stop the page's cascade at the boundary. Inheritable properties (font,
+  // colour, direction) would otherwise cross into the shadow tree via the host.
+  host.setAttribute('style', 'all: initial;');
+
+  const root = host.attachShadow({ mode: 'closed' });
+  const style = el(doc, 'style');
+  style.textContent = PANEL_CSS;
+  root.append(style, panel);
+
+  (doc.body ?? doc.documentElement).appendChild(host);
+  activeRoot = root;
 }

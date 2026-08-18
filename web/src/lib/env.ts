@@ -9,6 +9,22 @@ import { inspectSealEnv } from '../../shared/seal-core.mjs';
  *
  * Never import this from a Client Component.
  */
+/**
+ * "Present but empty" means NOT SET, for optional values only.
+ *
+ * Docker Compose has no way to conditionally omit a variable: `${FOO:-}`
+ * always passes FOO, as an empty string, when the operator left it blank. Zod's
+ * `.optional()` means "may be absent" — an empty string is present and simply
+ * too short, so `PROXY_TOKEN=""` failed `.min(16)` and took the whole boot
+ * down with it. Health reported config:fail and the container served nothing.
+ *
+ * This applies ONLY to genuinely optional fields. A blank JWT_SECRET must still
+ * refuse to start: "the operator left it out" and "the operator set it to
+ * nothing" are the same mistake for a required secret, and both should be loud.
+ */
+const optional = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === '' ? undefined : v), schema);
+
 const envSchema = z.object({
   APP_URL: z.url().default('http://localhost:3000'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
@@ -36,11 +52,11 @@ const envSchema = z.object({
     ),
 
   /** Verify-only, for a key A -> key B rotation. Never used to write a seal. */
-  AUDIT_SEAL_SECRET_PREVIOUS: z.string().min(32).optional(),
+  AUDIT_SEAL_SECRET_PREVIOUS: optional(z.string().min(32).optional()),
 
   /** Verify-only, for the one-time migration off JWT_SECRET. Its own slot so a
    *  second rotation cannot evict it and strand the pre-migration rows. */
-  AUDIT_SEAL_SECRET_LEGACY_JWT: z.string().min(32).optional(),
+  AUDIT_SEAL_SECRET_LEGACY_JWT: optional(z.string().min(32).optional()),
 
   ENCRYPTION_KEY: z
     .string()
@@ -63,14 +79,14 @@ const envSchema = z.object({
   MAIL_DRIVER: z.enum(['console', 'smtp']).default('console'),
   MAIL_FROM: z.string().min(1).default('JobFill <no-reply@localhost>'),
 
-  SMTP_HOST: z.string().optional(),
+  SMTP_HOST: optional(z.string().optional()),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_SECURE: z
     .string()
     .optional()
     .transform((v) => v === 'true' || v === '1'),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
+  SMTP_USER: optional(z.string().optional()),
+  SMTP_PASS: optional(z.string().optional()),
 
   /**
    * Whether a reverse proxy sits in front, and may be believed about client IP.
@@ -82,7 +98,7 @@ const envSchema = z.object({
   TRUST_PROXY: z.enum(['none', 'nginx']).default('none'),
 
   /** Shared secret nginx sends so the app can tell its traffic apart. */
-  PROXY_TOKEN: z.string().min(16).optional(),
+  PROXY_TOKEN: optional(z.string().min(16).optional()),
 
   /**
    * report-only first, enforce once the reports are clean.
@@ -97,6 +113,21 @@ const envSchema = z.object({
 });
 
 export type Env = z.infer<typeof envSchema>;
+
+/**
+ * Prefixes of the secret values shipped in `.env.example`.
+ *
+ * Matched by PREFIX, not equality, so a half-edited value like
+ * "dev-only-insecure-secret-change-me-...-v2" is still caught.
+ */
+const PLACEHOLDER_SECRET_PREFIXES = [
+  'dev-only-insecure',
+  // base64 of "dev-only-insecure-key-change-me!" — the example ENCRYPTION_KEY.
+  'ZGV2LW9ubHktaW5zZWN1cmU',
+] as const;
+
+const isPlaceholderSecret = (value: string): boolean =>
+  PLACEHOLDER_SECRET_PREFIXES.some((prefix) => value.startsWith(prefix));
 
 let cached: Env | null = null;
 
@@ -117,6 +148,45 @@ export function env(): Env {
         'traffic from a direct connection, and every client IP it records or rate-limits ' +
         'on would be attacker-controlled.',
     );
+  }
+
+  /**
+   * Refuse to boot in production on the example secrets.
+   *
+   * Every schema check above passes them happily — they are a valid 61-character
+   * string and a correctly-encoded 32-byte key. That is precisely the hazard:
+   * `.env.example` is a PUBLIC file, so anyone who copies it, edits DATABASE_URL
+   * and deploys is running on published keys. JWT_SECRET is simultaneously the
+   * session signing key, the OTP pepper and the mail-throttle HMAC key, so a
+   * reader of this repository could mint a session for any account on such a
+   * deployment. Length validation cannot catch this; only an explicit refusal can.
+   */
+  if (parsed.data.NODE_ENV === 'production') {
+    const stillExample = (
+      [
+        ['JWT_SECRET', parsed.data.JWT_SECRET],
+        ['AUDIT_SEAL_SECRET', parsed.data.AUDIT_SEAL_SECRET],
+        ['ENCRYPTION_KEY', parsed.data.ENCRYPTION_KEY],
+      ] as ReadonlyArray<readonly [string, string]>
+    )
+      .filter(([, value]) => isPlaceholderSecret(value))
+      .map(([name]) => name);
+
+    if (stillExample.length > 0) {
+      throw new Error(
+        [
+          `Refusing to start in production: ${stillExample.join(', ')} still hold the`,
+          `value from .env.example, which is published in this repository and is`,
+          `therefore public knowledge. Generate real values:`,
+          ``,
+          `  JWT_SECRET / AUDIT_SEAL_SECRET:`,
+          `    node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`,
+          ``,
+          `  ENCRYPTION_KEY:`,
+          `    node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`,
+        ].join('\n'),
+      );
+    }
   }
 
   if (parsed.data.MAIL_DRIVER === 'smtp' && !parsed.data.SMTP_HOST) {

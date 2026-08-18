@@ -6,8 +6,7 @@ build/
 
 # env — never commit real secrets
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
 
 # local database + uploads
@@ -22,6 +21,7 @@ build/
 !**/storage/.gitkeep
 
 # misc
+*.code-workspace
 .DS_Store
 Thumbs.db
 *.log

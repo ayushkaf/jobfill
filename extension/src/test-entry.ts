@@ -9,7 +9,7 @@ export { runFill, summarise, draftOpenTextAnswers, decideRemaining } from './eng
 export { fillBlock, currentValue } from './engine/filler';
 export { matchRule, matchOption, normaliseQuestion } from './shared/matcher';
 export { applyHighlights, clearHighlights, injectStyles, annotateReasons, stateOf } from './engine/highlight';
-export { renderPanel, removePanel } from './panel';
+export { renderPanel, removePanel, panelRoot } from './panel';
 export { structureOnly, looksSanitised, MAX_FEEDBACK_HTML } from './engine/sanitise';
 export { checkScope, scopeOf, refusalReason, partitionBySafety } from './engine/safety';
 export { normaliseHost, permissionPatternFor, isBuiltinHost, BUILTIN_HOSTS } from './shared/host';

@@ -287,7 +287,10 @@ describe('AI drafting (Layer 2)', () => {
       capabilities: { aiDrafting: true },
     }, null, { onRefill() {}, async onSaveRule() { return { ok: true }; }, onFocusBlock() {} });
 
-    const panel = doc.getElementById('jobfill-panel');
+    // The panel lives in a CLOSED shadow root, so a light-DOM lookup finds
+    // nothing — that unreachability is the security property under test.
+    assert.equal(doc.getElementById('jobfill-panel'), null, 'panel is not reachable from the page');
+    const panel = engine.panelRoot();
     // Phase 7 renamed this section to the addendum's wording.
     assert.match(panel.textContent, /AI answered — double-check these \(1\)/);
     assert.match(panel.textContent, /review before you submit|Drafted prose/);
@@ -345,7 +348,10 @@ describe('panel', () => {
       onFocusBlock() {},
     });
 
-    const panel = doc.getElementById('jobfill-panel');
+    // The panel lives in a CLOSED shadow root, so a light-DOM lookup finds
+    // nothing — that unreachability is the security property under test.
+    assert.equal(doc.getElementById('jobfill-panel'), null, 'panel is not reachable from the page');
+    const panel = engine.panelRoot();
     assert.ok(panel, 'panel rendered');
     assert.match(panel.textContent, /IT_Resume_2026\.pdf/, 'names the resume to pick');
     assert.match(panel.textContent, /never clicks Submit/i, 'states the constraint');
@@ -366,7 +372,10 @@ describe('panel', () => {
       capabilities: { aiDrafting: false },
     }, null, { onRefill() {}, async onSaveRule() { return { ok: true }; }, onFocusBlock() {} });
 
-    const panel = doc.getElementById('jobfill-panel');
+    // The panel lives in a CLOSED shadow root, so a light-DOM lookup finds
+    // nothing — that unreachability is the security property under test.
+    assert.equal(doc.getElementById('jobfill-panel'), null, 'panel is not reachable from the page');
+    const panel = engine.panelRoot();
     assert.equal(panel.querySelector('img'), null, 'no element was created from question text');
     assert.match(panel.textContent, /<img src=x onerror=alert\(1\)>/);
   });
